@@ -167,8 +167,8 @@ def test_graph_builder_zones_elements_specs_and_export(qapp, tmp_path, monkeypat
     gb = JMPGraphBuilderWindow(stacked)
     gb.show()
 
-    gb.set_zones({"X": "Label", "Y": "Data", "Group X": "Config", "Overlay": "Vendor"})
-    gb.set_active_elements(["Box Plot", "Line", "Caption Box (Per Factor)"])
+    gb.set_zones({"X": "Label", "Y": "Data", "Group X": "Config", "Overlay": "SN", "Color": "Vendor"})
+    gb.set_active_elements(["Line", "Box Plot", "Caption Box (Per Factor)"])
     gb.render_graph()
     qapp.processEvents()
 
@@ -176,17 +176,33 @@ def test_graph_builder_zones_elements_specs_and_export(qapp, tmp_path, monkeypat
     assert zones["X"] == "Label"
     assert zones["Y"] == "Data"
     assert zones["Group X"] == "Config"
-    assert zones["Overlay"] == "Vendor"
-    assert set(gb.get_active_elements()) == {"Box Plot", "Line", "Caption Box (Per Factor)"}
+    assert zones["Overlay"] == "SN"
+    assert zones["Color"] == "Vendor"
+    assert set(gb.get_active_elements()) == {"Line", "Box Plot", "Caption Box (Per Factor)"}
     assert len(gb.figure.axes) >= 1
 
-    # Fail SN highlight panel populated & selectable
-    fail_sns = [gb._fail_list.item(i).text() for i in range(gb._fail_list.count())]
-    assert "SN003" in fail_sns
-    assert "SN004" in fail_sns
-    gb._fail_list.item(0).setSelected(True)
-    qapp.processEvents()
-    assert len(stacked.selected_rows) >= 1
+    # Drag-out-to-delete removes zone variable cleanly
+    gb._on_zone_removed("Group X")
+    assert gb.get_zones()["Group X"] is None
+
+    # Y Axis Settings dialog: Scale min/max/increment + Reference Line & Shaded Spec Range
+    from jmp_axis_dialog import JMPAxisSettingsDialog
+    dlg = JMPAxisSettingsDialog(gb._y_axis_settings, default_min=0.0, default_max=0.3, parent=gb)
+    dlg.ed_min.setText("-0.05")
+    dlg.ed_max.setText("0.30")
+    dlg.ed_inc.setText("0.05")
+    dlg.chk_allow_ranges.setChecked(True)
+    dlg.ed_ref_val.setText("0.02")
+    dlg.ed_ref_max.setText("0.20")
+    dlg.ed_ref_lbl.setText("Spec Band")
+    dlg._add_ref_line()
+    new_settings = dlg.get_settings()
+    assert new_settings.minimum == pytest.approx(-0.05)
+    assert new_settings.maximum == pytest.approx(0.30)
+    assert new_settings.increment == pytest.approx(0.05)
+    assert any(r.is_range and r.label == "Spec Band" for r in new_settings.ref_lines)
+    gb._y_axis_settings = new_settings
+    gb.render_graph()
 
     # Export PNG
     png_out = tmp_path / "chart.png"

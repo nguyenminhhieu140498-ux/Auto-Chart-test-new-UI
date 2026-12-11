@@ -11,8 +11,11 @@ Cross-platform desktop application (**Windows** and **macOS**) featuring a **JMP
    - Virtualized `QTableView` (20k+ rows) with left sidebar (`Table Info`, `Columns` with Numeric/Character type icons, live `Rows` summary), inline `Data Filter`, `Spec Limits` editor, right-click row exclusion/selection, and 2-way selection sync with Graph Builder.
 3. **Stack Dialog (`jmp_stack_dialog.py`):**
    - JMP-style **Stack** dialog (`Tables -> Stack`) to stack multiple measurement columns into `(Label, Data)` with `Stack By Row`, `Eliminate missing rows`, `Move Columns` (`To First` / `To Last`), and `Non-stacked columns` (`Keep All` / `Drop All` / `Select`) while preserving per-column spec limits.
-4. **Drag & Drop Graph Builder (`jmp_graph_builder.py`):**
-   - Drag & drop columns into `X`, `Y`, `Group X`, `Group Y`, `Overlay`, `Color`, `Wrap`, and `Page` zones; combine multi-toggle elements (`Points`, `Line`, `Smoother`, `Line of Fit`, `Bar`, `Box Plot`, `Histogram`, `Heatmap`, `Caption Box (Per Factor)`); brush/click points with 2-way Data Table sync; edit Single/Multi Spec limits, Fail SN highlights, Axis ticks, **Done** presentation mode, and export to `PNG / PDF / PPTX / Excel`.
+4. **Drag & Drop Graph Builder (`jmp_graph_builder.py` & `jmp_axis_dialog.py`):**
+   - Exact JMP Graph Builder layout (`▾ Graph Builder`, `Recall`, `Dialog`, `Done`, 16 element icon toggles, left `Columns` + `Points`/element properties, `Group X`/`Wrap`/`Overlay`/`Y`/`Group Y`/`Color`/`Size`/`Interval`/`Map Shape`/`X`/`Freq`/`Page` drop zones, and right-side Legend).
+   - **Drag-out-to-delete:** Drag any assigned variable pill out into empty space to remove it, or drop it onto another zone to move it.
+   - **Click Y/X Axis → Axis Settings Dialog:** Clicking the Y or X axis opens the full JMP **Y Axis Settings** dialog (`Scale`, `Tick/Bin Increment`, `Axis Label Row`, `Reference Lines` & shaded `Allow Ranges` Spec Zones, and live `Preview`).
+   - Publication-grade JMP rendering (`Overlay` + `Color` multi-curve styling, hover tooltip, 2-way click & box-brush Data Table sync, **Done** presentation mode, and `PNG / PDF / PPTX / Excel` export).
 5. **Top Sub vs FATP & Flatness Heatmap Integration:**
    - **Top Sub vs FATP** includes an **"Open in JMP Table / Graph Builder"** toolbar button to send paired TopSub + FATP data and specs directly into the JMP Data Table & Graph Builder workflow.
 

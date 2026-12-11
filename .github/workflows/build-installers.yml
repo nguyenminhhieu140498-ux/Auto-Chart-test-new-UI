@@ -1,0 +1,76 @@
+name: Build Windows & macOS Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r build_requirements.txt
+      - name: Run unit & UI tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v
+      - name: Build macOS .app and .dmg installer
+        run: python build_macos_installer.py
+      - name: Upload macOS installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macOS-Installer
+          path: dist/*.dmg
+
+  test-and-build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r build_requirements.txt
+      - name: Run unit & UI tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build Windows Setup .exe and Portable .zip
+        run: python build_windows_installer.py
+      - name: Upload Windows installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-Installer
+          path: |
+            dist/*-Windows-Setup.exe
+            dist/*-Windows-Portable.zip
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test-and-build-macos, test-and-build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

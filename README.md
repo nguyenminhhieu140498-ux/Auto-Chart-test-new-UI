@@ -1,0 +1,113 @@
+# Auto Chart - test new UI (v2.5.0)
+
+Cross-platform desktop application (**Windows** and **macOS**) featuring a **JMP-style Multi-Window Workspace** for cosmetic measurement analysis, unit-to-vendor mapping, Build Matrix bridging, interactive Data Table & Stack transformations, Drag & Drop Graph Builder, Top Sub vs FATP fleet comparison, BC/TC 2D & 3D Scan Flatness Heatmap visualization, and WYSIWYG Excel / PDF / PPTX report exports.
+
+## JMP-Style Multi-Window Workflow (v2.5.0)
+
+1. **Unit Mapping Launcher (`jmp_launcher.py`):**
+   - Clean, spacious entry workspace with full SN + Build Matrix Config mapping (PE Format & Insight Raw header dialog, exact & fuzzy match, unit deduplication, color-coded status bar, and automatic spec extraction from raw sheet limit rows).
+   - Primary **"Open Data Table (JMP)"** button launches the interactive Data Table, alongside quick-launch buttons for **Top Sub vs FATP**, **Flatness Heatmap (2D/3D)**, **Classic Mode** (`AutoChartingWindow`), Light/Dark theme toggle, and EN/ZH/VI language switcher.
+2. **JMP Data Table (`jmp_data_table.py`):**
+   - Virtualized `QTableView` (20k+ rows) with left sidebar (`Table Info`, `Columns` with Numeric/Character type icons, live `Rows` summary), inline `Data Filter`, `Spec Limits` editor, right-click row exclusion/selection, and 2-way selection sync with Graph Builder.
+3. **Stack Dialog (`jmp_stack_dialog.py`):**
+   - JMP-style **Stack** dialog (`Tables -> Stack`) to stack multiple measurement columns into `(Label, Data)` with `Stack By Row`, `Eliminate missing rows`, `Move Columns` (`To First` / `To Last`), and `Non-stacked columns` (`Keep All` / `Drop All` / `Select`) while preserving per-column spec limits.
+4. **Drag & Drop Graph Builder (`jmp_graph_builder.py`):**
+   - Drag & drop columns into `X`, `Y`, `Group X`, `Group Y`, `Overlay`, `Color`, `Wrap`, and `Page` zones; combine multi-toggle elements (`Points`, `Line`, `Smoother`, `Line of Fit`, `Bar`, `Box Plot`, `Histogram`, `Heatmap`, `Caption Box (Per Factor)`); brush/click points with 2-way Data Table sync; edit Single/Multi Spec limits, Fail SN highlights, Axis ticks, **Done** presentation mode, and export to `PNG / PDF / PPTX / Excel`.
+5. **Top Sub vs FATP & Flatness Heatmap Integration:**
+   - **Top Sub vs FATP** includes an **"Open in JMP Table / Graph Builder"** toolbar button to send paired TopSub + FATP data and specs directly into the JMP Data Table & Graph Builder workflow.
+
+## Key Features (v2.4.0 – v2.5.0)
+
+- **Top-Strip Per-Factor Mean Values & Collapsible JMP Controls:** Per-factor means render in a clean, non-overlapping header strip above the plot (with adaptive stride for dense X points); `JMPChartControlsBar` collapses/expands to maximize chart preview space.
+- **Scrollable Multi-Unit SN Highlight & Fail SN Search:** Search or enter one or multiple Unit SNs (comma-separated) or check them from a scrollable list to highlight multiple trajectories simultaneously; Fail SN tables include search input + **Show All** / **None** buttons.
+- **Top Sub vs FATP Fail Trajectory Fix & Parity:** Fixed Fail SN selection mapping (`fatp_sn_key` -> `__unit_key`) so Fail Unit Trajectory always plots reliably, with full search, Show All / None, and multi-SN highlight support.
+- **3D Scan Flatness Heatmap Model:** Realistic GOM/ATOS-style 3D scan surface with discrete 14-band Rainbow colormap, rounded chassis silhouette, 4 corner rubber-foot markers on Bottom Case, and hollowed-out **Keyboard & Trackpad cutouts** on Top Case.
+- **BC / TC Flatness Heatmap Mode:** Import CMM `:BEGIN/:END` raw data (`.xls`/`.txt`/`.csv`/`.xlsx`, including UTF-16 BOM) or JMP `.jrp` files, auto-detect Top Case (6×8 bins) vs Bottom Case (12×8 bins), adjust Z Min/Max sliders interactively, and export PNG/PDF.
+- **Flexible Breakdown, Vendor Comparison & Light/Dark Theme:** Row-only / column-only / same-field breakdowns, paired box plots + connected mean curves, Light/Dark mode, `?` help badges, and WYSIWYG exports.
+
+- **Interactive JMP-Style Chart Controls:** Live Y-axis Min/Max, Major Step, Minor Ticks, Pass/Fail/Highlight line colors, Caption Box stats (Mean per factor, N), and click-to-highlight individual units (dimming all others) with WYSIWYG export.
+- **BC / TC Flatness Heatmap Mode:** Import CMM `:BEGIN/:END` raw data (`.xls`/`.txt`/`.csv`/`.xlsx`, including UTF-16 BOM) or JMP `.jrp` files, auto-detect Top Case (6×8 bins, preserving empty trackpad/keyboard cutouts) vs Bottom Case (12×8 bins), switch units or Mean across units, adjust Z Min/Max sliders interactively, and export PNG/PDF.
+- **Flexible Breakdown & Vendor Sync:** Independent vendor filter sync after Auto-Map; supports row-only, column-only, and same-field breakdowns without empty cross-panels; real breakdown field titles in Vendor Commonality tables.
+- **Vendor Comparison & Fail Preview:** Paired box plots + connected mean curves + per-point mean annotations; compact 2-column Fail Unit preview with full 3-column details in exported reports.
+- **Top Sub vs FATP Fleet Parity:** Fuzzy Match + threshold, fixed Vendor/Breakdown faceting, and full v2.3.0 chart controls & theme parity.
+- **UX & Polish:** Light/Dark theme switcher, `?` help badges and step-by-step Quick Start Guide, expanded Insight Raw preview (50×30 + load-more), color-coded status bar, Single Spec auto-fill, and mouse-wheel lock on field dropdowns.
+
+---
+
+## Quick Start from GitHub ZIP (Windows & macOS — No `.app` or `.dmg` Required)
+
+**Requirements:**
+- **Python 3.10–3.15** installed (Python 3.12 recommended; Python 3.16+ is not yet supported by PySide6).
+- **Internet connection on the first run only** to install packages from `requirements.txt` (all subsequent launches run offline).
+
+### 1. Download & Extract
+1. Click **Code → Download ZIP** on GitHub and extract the folder (the folder containing `run_app.py`).
+2. Open **PowerShell / Command Prompt** (Windows) or **Terminal** (macOS) inside that extracted folder.
+
+### 2. Run Directly (Automatic `.venv` Setup)
+
+**Windows (PowerShell or Command Prompt):**
+```powershell
+py -3 run_app.py
+```
+*(If `py` is unavailable and Python is on `PATH`, use `python run_app.py`.)*
+
+**macOS (Terminal):**
+```bash
+python3 run_app.py
+```
+
+On the first run, `run_app.py` automatically selects a compatible Python (3.10–3.15), creates a local `.venv` folder, installs dependencies, verifies imports, and launches the desktop app. Subsequent runs skip `pip` and start immediately (even offline).
+
+### 3. Run Inside Your Own Virtual Environment (`venv` / `conda` / `uv`)
+If you already activated a Python 3.10–3.15 virtual environment, `run_app.py` detects and reuses it without creating a nested `.venv`:
+
+**Windows:**
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python run_app.py
+```
+
+**macOS:**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python run_app.py
+```
+
+### Launcher Options & Troubleshooting
+- `python run_app.py --check` — Verify/install dependencies without opening the GUI.
+- `python run_app.py --reinstall` — Force reinstalling dependencies from `requirements.txt`.
+- `python run_app.py --upgrade` — Upgrade `pip` and reinstall dependencies.
+- `python run_app.py --isolated` — Force using local `.venv` even when another venv is active.
+- **Windows "Python was not found" (Microsoft Store alias):** Always prefer `py -3 run_app.py`, or install Python 3.12 from [python.org](https://www.python.org/downloads/windows/) with **"Add python.exe to PATH"** checked.
+- **macOS `python3` missing or unsupported version:** Install Python 3.12 via [python.org](https://www.python.org/downloads/macos/) or `brew install python@3.12` (the launcher automatically checks `/opt/homebrew/bin`, `/usr/local/bin`, and `/Library/Frameworks/Python.framework`).
+
+---
+
+## Optional: Standalone Installers (`.app` / `.dmg` / `.exe`)
+
+If you want to package a standalone installer that does not require Python on recipient machines:
+
+- **macOS (`.app` & `.dmg`):**
+  ```bash
+  ./build_macos.sh
+  ```
+  Produces `dist/Auto-Charting-for-Cosmetic-Data-v2.4.0-macOS-arm64.dmg` (Apple Silicon) or `...-x86_64.dmg` (Intel). Optional signing/notarization uses `MACOS_SIGN_IDENTITY` and `MACOS_NOTARY_PROFILE`.
+- **Windows (`.exe` & portable `.zip`):**
+  ```bat
+  build_windows.bat
+  ```
+
+---
+
+## Running Tests
+
+```bash
+# Windows (PowerShell)
+$env:QT_QPA_PLATFORM="offscreen"; .\.venv\Scripts\python.exe -m pytest -v
+
+# macOS / Linux
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -v
+```

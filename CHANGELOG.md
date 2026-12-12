@@ -3,6 +3,22 @@
 All notable changes to **Auto Chart - test new UI** are documented here.
 Each update increments `APP_VERSION` in `version.py` and tags the release (`vX.Y.Z`).
 
+## v3.0.0 — 2026-12-12
+### Legacy v2.5.0 Sync, 2-Part Build Matrix Parser, Column Prefixes & JMP Graph/Tabulate Polish
+- **Legacy v2.5.0 Sync:** Synchronized Classic Mode (`auto_charting_app.py`), TopSub vs FATP (`topsub_comparison_window.py`), and Flatness Heatmap (`flatness_heatmap.py`) with the v2.5.0 baseline and latest stability fixes.
+- **Streamlined Launcher (`jmp_launcher.py`):**
+  - **Direct Measurement Preview:** Removed the redundant format selector for immediate measurement file preview.
+  - **`"Open Data Table"` Rename & Direct Excel Export:** Renamed the primary launch button to **"Open Data Table"** and added **Export Mapped Excel** directly from the Launcher.
+  - **Searchable Mapping Dropdowns:** Added searchable mapping dropdowns with clear file + role labels.
+- **2-Part Build Matrix Parser (`bm_parser.py`):** Splits Build Matrix sheets into **Table 1** (Summary / Notes keeping all rows) and **Table 2** (Detailed BOM `Component -> Vendor` running values joined with `" | "`).
+- **UI-Only Column Prefixes (`Raw:` / `ML:` / `BM:`):** Displays source prefixes (`Raw:`, `ML:`, `BM:`) in the UI to distinguish column origins while automatically stripping prefixes on all exports.
+- **Data Table Type Conversion (`jmp_data_table.py`):** Added `Numeric <-> Character` column data type conversion in the Data Table.
+- **Zero-Overlap, Zero-Skip Faceted Layout & 300-DPI Export (`jmp_graph_builder.py`):** Zero-overlap, zero-skip 2×2+ faceted X-axis and Per-Factor Mean layout with progressive label tilt and crisp 300-DPI export.
+- **Thinner JMP-Style Lines & Easier Picking:** Refined line thickness to match JMP styling with a wider hit radius for easier click-to-pick selection.
+- **Interactive Legend Swatches & Label Highlight:** Added clickable Legend color swatches (`QColorDialog`) for live color customization and Legend label click-to-highlight.
+- **Tabulate Copy Table as Image (`jmp_tabulate.py`):** Added **Copy Table as Image** to copy the formatted Tabulate summary directly to the system clipboard.
+- **Streamlined PDF / PPTX Export:** Simplified PDF and PowerPoint export options to **`Chart Only`** vs **`Chart + Tabulate`**.
+
 ## v2.9.0 — 2026-12-12
 ### Exact JMP Tabulate UI, Non-Overlapping Smart-Rotated Labels & Scaled Multi-Spec Labels
 - **Exact JMP Tabulate UI (`jmp_tabulate.py`):** Refined Tabulate to match JMP's layout with interactive row/column resizing, merged multi-level Excel export, and no Vendor Commonality clutter.

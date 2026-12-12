@@ -217,9 +217,10 @@ def test_ui_v23_features_main_and_topsub(qapp):
     dlg = InsightHeaderDialog([["A", "B"], ["SN", "V1"]], 2)
     assert dlg.width() >= 900
 
-    # TopSubComparisonWindow parity
+    # TopSubComparisonWindow parity (v2.5.0+ uses chart_options_dialog instead of inline jmp_controls)
     ts_win = TopSubComparisonWindow(language="en")
     assert hasattr(ts_win, "fuzzy_enabled")
-    assert hasattr(ts_win, "jmp_controls")
+    assert hasattr(ts_win, "chart_options_dialog")
+    assert not hasattr(ts_win, "jmp_controls")
     ts_win.close()
     win.close()

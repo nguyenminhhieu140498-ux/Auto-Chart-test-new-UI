@@ -1,22 +1,25 @@
-# Auto Chart - test new UI (v2.9.0)
+# Auto Chart - test new UI (v3.0.0)
 
-Cross-platform desktop application (**Windows** and **macOS**) featuring a **JMP-style Multi-Window Workspace** for cosmetic measurement analysis, unit-to-vendor mapping, Build Matrix bridging, interactive Data Table & Stack transformations, Tabulate summary tables, Drag & Drop Graph Builder, Top Sub vs FATP fleet comparison, BC/TC 2D & 3D Scan Flatness Heatmap visualization, and WYSIWYG Excel / PDF / PPTX report exports.
+Cross-platform desktop application (**Windows** and **macOS**) featuring a **JMP-style Multi-Window Workspace** for cosmetic measurement analysis, unit-to-vendor mapping, 2-part Build Matrix bridging, interactive Data Table & Stack transformations, Tabulate summary tables, Drag & Drop Graph Builder, Top Sub vs FATP fleet comparison, BC/TC 2D & 3D Scan Flatness Heatmap visualization, and WYSIWYG Excel / PDF / PPTX report exports.
 
-## JMP-Style Multi-Window Workflow (v2.9.0)
+## JMP-Style Multi-Window Workflow (v3.0.0)
 
-1. **Unit Mapping Launcher (`jmp_launcher.py`):**
-   - Clean, spacious entry workspace with full SN + Build Matrix Config mapping (PE Format & Insight Raw header dialog, exact & fuzzy match, unit deduplication, color-coded status bar, and automatic spec extraction from raw sheet limit rows).
-   - Primary **"Open Data Table (JMP)"** button launches the interactive Data Table, alongside quick-launch buttons for **Top Sub vs FATP**, **Flatness Heatmap (2D/3D)**, **Classic Mode** (`AutoChartingWindow`), Light/Dark theme toggle, and EN/ZH/VI language switcher.
+1. **Unit Mapping Launcher (`jmp_launcher.py` & `bm_parser.py`):**
+   - **Direct Measurement Preview & Searchable Mapping:** Opens measurement files directly into preview without a format selector, with searchable mapping dropdowns showing clear file + role labels, exact & fuzzy match, unit deduplication, color-coded status bar, and automatic spec extraction from raw sheet limit rows.
+   - **2-Part Build Matrix Parser (`bm_parser.py`):** Automatically parses Build Matrix sheets into **Table 1** (Summary / Notes keeping all rows) and **Table 2** (Detailed BOM `Component -> Vendor` running values joined with `" | "`).
+   - **UI-Only Column Prefixes:** Displays `Raw:`, `ML:`, and `BM:` prefixes in the UI for clear source identification and strips them automatically on all exports.
+   - Primary **"Open Data Table"** button launches the interactive Data Table, alongside **Export Mapped Excel** directly from the Launcher, plus quick-launch buttons for **Top Sub vs FATP**, **Flatness Heatmap (2D/3D)**, **Classic Mode** (`AutoChartingWindow`), Light/Dark theme toggle, and EN/ZH/VI language switcher.
 2. **JMP Data Table (`jmp_data_table.py`):**
-   - Virtualized `QTableView` (20k+ rows) with a prominent **24×24 icon+text Data Table toolbar**, left sidebar (`Table Info`, `Columns` with Numeric/Character type icons, live `Rows` summary), inline `Data Filter`, upgraded `Spec Limits` editor (`Ctrl/Cmd+C` / `Ctrl/Cmd+V` rectangular multi-cell paste, Excel-style header search/filter bar, and `Apply to Filtered`), **Tabulate** launcher, Save/Don't Save/Cancel close prompt, right-click row exclusion/selection, and 2-way selection sync with Graph Builder.
+   - Virtualized `QTableView` (20k+ rows) with a prominent **24×24 icon+text Data Table toolbar**, left sidebar (`Table Info`, `Columns` with Numeric/Character type icons and **`Numeric <-> Character` type conversion**, live `Rows` summary), inline `Data Filter`, upgraded `Spec Limits` editor (`Ctrl/Cmd+C` / `Ctrl/Cmd+V` rectangular multi-cell paste, Excel-style header search/filter bar, and `Apply to Filtered`), **Tabulate** launcher, Save/Don't Save/Cancel close prompt, right-click row exclusion/selection, and 2-way selection sync with Graph Builder.
 3. **Stack Dialog (`jmp_stack_dialog.py`):**
    - JMP-style **Stack** dialog (`Tables -> Stack`) to stack multiple measurement columns into `(Label, Data)` with `Stack By Row`, `Eliminate missing rows`, `Move Columns` (`To First` / `To Last`), and `Non-stacked columns` (`Keep All` / `Drop All` / `Select`) while preserving per-column spec limits.
 4. **Drag & Drop Graph Builder (`jmp_graph_builder.py`, `jmp_icons.py`, `jmp_local_filter.py` & `jmp_axis_dialog.py`) & Tabulate (`jmp_tabulate.py`):**
    - Exact JMP Graph Builder layout (`▾ Graph Builder`, `Undo`, `Start Over`, `Done`, 16 element icon toggles, left `Columns` + element properties, `Group X`/`Wrap`/`Overlay`/`Y`/`Group Y`/`Color`/`Size`/`Interval`/`Map Shape`/`X`/`Freq`/`Page` drop zones, and right-side Legend).
+   - **Interactive Legend & Thinner JMP Lines:** Thinner JMP-style lines with easier click-to-pick selection, clickable Legend color swatches (`QColorDialog`), and Legend label click-to-highlight.
    - **JMP Top-Right Toolbar & Custom Tool Cursors:** Includes `Reset View`, `Selection` (with clipboard copy), `Grabber` (pan/zoom), `Show Data Table` (raises source Data Table), custom `QCursor` per active tool, and **Local Data Filter** with live per-card value search and AND/OR multi-column filtering.
-   - **Publication-Grade JMP Rendering & Tabulate:** 100% non-overlapping X-axis & Per-Factor Mean labels with smart geometry-driven rotation (`0°`/`38°`/`90°`) and panel-adaptive font scaling, scaled edge-safe multi-spec `USL`/`LSL`/`Nominal` labels, Caption Box `"Mean"` rendered inside the plot frame, double-click inline rename for chart/axis titles, crisp JMP Box Plots with small adaptive outliers, Group X/Y faceted beige headers, drag-out-to-delete variable pills, direct axis drag pan/zoom + double-click **Axis Settings** (`Scale`, `Tick/Bin Increment`, `Axis Label Row`, `Reference Lines` & shaded `Allow Ranges` Spec Zones, live `Preview`), hover tooltip, 2-way canvas brush/click selection sync, **Done** presentation mode, exact JMP **Tabulate** UI with interactive row/column resizing, nested multi-level merged headers, `All` total row, merged multi-level Excel export (with no Vendor Commonality clutter), and `PNG / PDF / PPTX / Excel` export.
-5. **Top Sub vs FATP & Flatness Heatmap Integration:**
-   - **Top Sub vs FATP** includes an **"Open in JMP Table / Graph Builder"** toolbar button to send paired TopSub + FATP data and specs directly into the JMP Data Table & Graph Builder workflow.
+   - **Publication-Grade JMP Rendering, Tabulate & Exports:** Zero-overlap, zero-skip 2×2+ faceted X-axis and Per-Factor Mean layout with progressive tilt and crisp **300-DPI** export, scaled edge-safe multi-spec `USL`/`LSL`/`Nominal` labels, Caption Box `"Mean"` rendered inside the plot frame, double-click inline rename for chart/axis titles, crisp JMP Box Plots with small adaptive outliers, Group X/Y faceted beige headers, drag-out-to-delete variable pills, direct axis drag pan/zoom + double-click **Axis Settings** (`Scale`, `Tick/Bin Increment`, `Axis Label Row`, `Reference Lines` & shaded `Allow Ranges` Spec Zones, live `Preview`), hover tooltip, 2-way canvas brush/click selection sync, **Done** presentation mode, exact JMP **Tabulate** UI with **Copy Table as Image** to clipboard, interactive row/column resizing, nested multi-level merged headers, `All` total row, merged multi-level Excel export, and streamlined PDF / PPTX export (**`Chart Only`** vs **`Chart + Tabulate`**).
+5. **Legacy v2.5.0 Sync (`Classic Mode`, `Top Sub vs FATP` & `Flatness Heatmap`):**
+   - **Classic Mode**, **Top Sub vs FATP** (including **"Open in JMP Table / Graph Builder"**), and **Flatness Heatmap (2D/3D)** are synchronized with the v2.5.0 baseline and latest fixes.
 
 ## Key Features (v2.4.0 – v2.5.0)
 
@@ -39,8 +42,7 @@ Cross-platform desktop application (**Windows** and **macOS**) featuring a **JMP
 ## Quick Start from GitHub ZIP (Windows & macOS — No `.app` or `.dmg` Required)
 
 ### Requirements (Python Version & OS)
-- **Supported Python:** **Python 3.10 – 3.15 (64-bit)**.
-  - **Recommended:** **Python 3.12 (64-bit)**.
+- **Supported Python:** **Python 3.10 – 3.14 (64-bit) recommended**.
   - **Not supported:** Python **3.16+** (PySide6 does not yet provide wheels for 3.16) or 32-bit Python.
 - **OS:** Windows 10/11 (64-bit) or macOS 12+ (Apple Silicon `arm64` / Intel `x86_64`).
 - **Network:** Internet connection is required **on the first run only** to install packages into `.venv` (`PySide6`, `pandas`, `numpy`, `matplotlib`, `openpyxl`, `xlrd`, `rapidfuzz`, `python-pptx`, `Pillow`, `pytest`). All subsequent launches run offline.
@@ -62,10 +64,10 @@ py -3 run_app.py
 python3 run_app.py
 ```
 
-On the first run, `run_app.py` automatically selects a compatible Python (3.10–3.15), creates a local `.venv` folder, installs dependencies, verifies imports, and launches the desktop app. Subsequent runs skip `pip` and start immediately (even offline).
+On the first run, `run_app.py` automatically selects a compatible Python (3.10–3.14), creates a local `.venv` folder, installs dependencies, verifies imports, and launches the desktop app. Subsequent runs skip `pip` and start immediately (even offline).
 
 ### 3. Run Inside Your Own Virtual Environment (`venv` / `conda` / `uv`)
-If you already activated a Python 3.10–3.15 virtual environment, `run_app.py` detects and reuses it without creating a nested `.venv`:
+If you already activated a Python 3.10–3.14 virtual environment, `run_app.py` detects and reuses it without creating a nested `.venv`:
 
 **Windows:**
 ```powershell
@@ -99,7 +101,7 @@ If you want to package a standalone installer that does not require Python on re
   ```bash
   ./build_macos.sh
   ```
-  Produces `dist/Auto-Chart-test-new-UI-v2.9.0-macOS-arm64.dmg` (Apple Silicon) or `...-x86_64.dmg` (Intel). Optional signing/notarization uses `MACOS_SIGN_IDENTITY` and `MACOS_NOTARY_PROFILE`.
+  Produces `dist/Auto-Chart-test-new-UI-v3.0.0-macOS-arm64.dmg` (Apple Silicon) or `...-x86_64.dmg` (Intel). Optional signing/notarization uses `MACOS_SIGN_IDENTITY` and `MACOS_NOTARY_PROFILE`.
 - **Windows (`.exe` & portable `.zip`):**
   ```bat
   build_windows.bat

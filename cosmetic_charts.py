@@ -76,8 +76,10 @@ class ChartStyleOptions:
     mean_color: str = "#2563eb"
     line_width: float = 0.85
     caption_stats: tuple[str, ...] = ()
+    mean_decimals: int = 2
     highlighted_unit: str | None = None
     highlighted_units: tuple[str, ...] = ()
+    selected_fail_sns: tuple[str, ...] = ()
     theme: str = "light"
 
 
@@ -116,39 +118,53 @@ def _draw_top_per_factor_means(
     tc: dict[str, str],
     n_cols_grid: int = 1,
     locked_y: bool = False,
+    decimals: int = 2,
 ) -> None:
-    """Render per-X-point mean rows in a clean non-overlapping strip above the plot area."""
+    """Render all per-X-point mean values in a clean non-overlapping strip above the plot area."""
     if not series_rows or len(x_positions) == 0:
         return
     n_pts = len(x_positions)
     n_rows = len(series_rows)
+    dec = max(0, min(6, int(decimals)))
+    est_chars = dec + 3
+    dense = (n_pts * est_chars) > (75 / max(1.0, n_cols_grid * 0.85))
+
     if not locked_y:
         y_lo, y_hi = ax.get_ylim()
         y_span = max(1e-9, y_hi - y_lo)
-        ax.set_ylim(y_lo, y_hi + y_span * (0.068 * n_rows + 0.045))
+        if dense:
+            ax.set_ylim(y_lo, y_hi + y_span * (0.125 * n_rows + 0.06))
+        else:
+            ax.set_ylim(y_lo, y_hi + y_span * (0.068 * n_rows + 0.045))
 
-    # Adaptive font size & stride so numbers never collide horizontally
-    max_labels = max(8, int(round(36 / max(1, n_cols_grid * 0.72))))
-    step = 1 if n_pts <= max_labels else max(2, int(np.ceil(n_pts / max_labels)))
-    base_fs = 7.4 if n_pts <= 18 else (6.5 if n_pts <= 30 else 5.7)
-    if n_cols_grid >= 2:
-        base_fs = max(5.2, base_fs - 0.7)
+    if dense:
+        base_fs = 6.2 if n_pts <= 35 else (5.6 if n_pts <= 55 else 5.2)
+        if n_cols_grid >= 2:
+            base_fs = max(4.8, base_fs - 0.5)
+        row_step = 0.105 if n_rows <= 2 else min(0.095, 0.28 / n_rows)
+        rot = 90
+    else:
+        base_fs = 7.4 if n_pts <= 18 else (6.5 if n_pts <= 30 else 5.7)
+        if n_cols_grid >= 2:
+            base_fs = max(5.2, base_fs - 0.7)
+        row_step = 0.048 if n_rows <= 3 else min(0.045, 0.16 / n_rows)
+        rot = 0
 
-    row_step = 0.048 if n_rows <= 3 else min(0.045, 0.16 / n_rows)
     x_trans = ax.get_xaxis_transform()  # x in data coords, y in axes [0..1]
 
     for r_idx, (row_lbl, means, color_hex) in enumerate(series_rows):
         y_ax = 0.985 - r_idx * row_step
-        for i in range(0, n_pts, step):
+        for i in range(n_pts):
             val = means[i] if i < len(means) else np.nan
             if np.isfinite(val):
                 ax.text(
                     float(x_positions[i]),
                     y_ax,
-                    f"{val:.3g}",
+                    f"{val:.{dec}f}",
                     transform=x_trans,
                     ha="center",
                     va="top",
+                    rotation=rot,
                     fontsize=base_fs,
                     fontweight="bold",
                     color=color_hex,
@@ -1409,8 +1425,8 @@ def fail_sn_summary_table(detailed_fail_df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=out_cols)
 
 
-def compose_pass_fail_data(data, key_column, columns, specs, selected_fail_sns=None):
-    """Keep all Pass Units as stable baseline; overlay all or selected Fail Units."""
+def compose_pass_fail_data(data, key_column, columns, specs, selected_fail_sns=None, highlighted_sns=None):
+    """Keep all Pass Units as stable baseline; overlay all or selected Fail Units and any highlighted SNs."""
     if data is None or data.empty or not key_column or key_column not in data:
         return data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame()
     if not selected_fail_sns:
@@ -1418,8 +1434,9 @@ def compose_pass_fail_data(data, key_column, columns, specs, selected_fail_sns=N
     failures = fail_sn_list(data, columns, key_column, specs)
     fail_keys = {_norm_key(v) for v in failures["Fail SN"] if _norm_key(v)} if not failures.empty else set()
     selected_keys = {_norm_key(v) for v in selected_fail_sns if _norm_key(v)}
+    hl_keys = {_norm_key(v) for v in (highlighted_sns or ()) if _norm_key(v)}
     normalized = data[key_column].map(_norm_key)
-    keep = ~normalized.isin(fail_keys) | normalized.isin(selected_keys & fail_keys)
+    keep = ~normalized.isin(fail_keys) | normalized.isin((selected_keys | hl_keys) & fail_keys)
     return data.loc[keep].copy()
 
 
@@ -1553,7 +1570,7 @@ def _draw_specs(ax, columns, specs, *, panel_cols: int = 1, panel_rows: int = 1,
             ax.plot(
                 [x0, x1], [run["value"], run["value"]],
                 linestyle=linestyle, linewidth=lw, color=color, zorder=6,
-                label=label if idx == 0 else "_nolegend_",
+                label="_nolegend_",
             )
             # Connect adjacent step transitions with a crisp vertical dashed riser
             if idx > 0:
@@ -1827,6 +1844,9 @@ def render_facet_chart(
     )
     hl_list = _active_highlight_set(opts)
     hl_set = set(hl_list) | {_norm_key(s) for s in hl_list if _norm_key(s)}
+    sel_fail_set = {_norm_key(s) for s in (opts.selected_fail_sns or ()) if _norm_key(s)} | {
+        str(s).strip() for s in (opts.selected_fail_sns or ()) if str(s).strip()
+    }
 
     grid = _resolve_facet_grid(data, vendor_column, facet_column, vendor_values, facet_values, lang=lang)
     n_rows, n_cols_grid = grid["n_rows"], grid["n_cols"]
@@ -1896,12 +1916,24 @@ def render_facet_chart(
         for idx in fail_ids:
             sn_val = sn_series.iloc[idx].strip()
             is_hl = bool(hl_set and (sn_val in hl_set or _norm_key(sn_val) in hl_set))
+            is_sel_fail = bool(sel_fail_set and (sn_val in sel_fail_set or _norm_key(sn_val) in sel_fail_set))
             if is_hl:
                 lbl = f"Selected: {sn_val}" if not hl_label_added else "_nolegend_"
                 hl_label_added = True
                 ln = ax.plot(
                     x, values.iloc[idx].to_numpy(dtype=float),
                     color=_highlight_color_for_sn(sn_val, hl_list, opts), linewidth=2.6, alpha=1.0, zorder=8, label=lbl,
+                )[0]
+            elif is_sel_fail:
+                lbl = tr("legend_fail", lang) if not fail_label_added else "_nolegend_"
+                fail_label_added = True
+                ln = ax.plot(
+                    x, values.iloc[idx].to_numpy(dtype=float),
+                    color=opts.fail_color if highlight_oos else opts.pass_color,
+                    linewidth=max(1.7, base_lw * 2.0) if highlight_oos else base_lw,
+                    alpha=0.95 if highlight_oos else 0.30,
+                    zorder=7,
+                    label=lbl,
                 )[0]
             else:
                 lbl = tr("legend_fail", lang) if not fail_label_added else "_nolegend_"
@@ -1937,6 +1969,7 @@ def render_facet_chart(
                 ax, x, [("Mean", p_means, opts.mean_color)],
                 tc=tc, n_cols_grid=n_cols_grid,
                 locked_y=(opts.y_min is not None or opts.y_max is not None),
+                decimals=opts.mean_decimals,
             )
         if c == 0:
             ax.set_ylabel(tr("axis_meas_value", lang), fontsize=8.5, color=tc["muted"])
@@ -2069,6 +2102,7 @@ def render_boxplot_facets(
                 ax, np.arange(len(columns)), [("Mean", p_means, opts.mean_color)],
                 tc=tc, n_cols_grid=n_cols_grid,
                 locked_y=(opts.y_min is not None or opts.y_max is not None),
+                decimals=opts.mean_decimals,
             )
 
     for r in range(n_rows):
@@ -2125,6 +2159,9 @@ def render_chart(
     )
     hl_list = _active_highlight_set(opts)
     hl_set = set(hl_list) | {_norm_key(s) for s in hl_list if _norm_key(s)}
+    sel_fail_set = {_norm_key(s) for s in (opts.selected_fail_sns or ()) if _norm_key(s)} | {
+        str(s).strip() for s in (opts.selected_fail_sns or ()) if str(s).strip()
+    }
 
     base_w = min(18.0, max(12.5, 11.5 + (len(columns) * 0.08 if len(columns) > 30 else 0)))
     base_h = 7.2
@@ -2182,12 +2219,24 @@ def render_chart(
         for i in fail_ids:
             sn_val = sn_series.iloc[i].strip()
             is_hl = bool(hl_set and (sn_val in hl_set or _norm_key(sn_val) in hl_set))
+            is_sel_fail = bool(sel_fail_set and (sn_val in sel_fail_set or _norm_key(sn_val) in sel_fail_set))
             if is_hl:
                 lbl = f"Selected: {sn_val}" if (not hl_lbl_done or len(hl_list) <= 5) else "_nolegend_"
                 hl_lbl_done = True
                 ln = ax.plot(
                     x, values.iloc[i].to_numpy(dtype=float),
                     color=_highlight_color_for_sn(sn_val, hl_list, opts), alpha=1.0, linewidth=2.6, zorder=8, label=lbl,
+                )[0]
+            elif is_sel_fail:
+                lbl = tr("legend_fail", lang) if not fail_lbl_done else "_nolegend_"
+                fail_lbl_done = True
+                ln = ax.plot(
+                    x, values.iloc[i].to_numpy(dtype=float),
+                    color=opts.fail_color if highlight_oos else opts.pass_color,
+                    alpha=0.95 if highlight_oos else 0.32,
+                    linewidth=max(1.7, base_lw * 2.0) if highlight_oos else base_lw,
+                    zorder=7,
+                    label=lbl,
                 )[0]
             else:
                 lbl = tr("legend_fail", lang) if not fail_lbl_done else "_nolegend_"
@@ -2277,13 +2326,17 @@ def render_chart(
         flat = flat[np.isfinite(flat)]
         if len(flat):
             ax.hist(flat, bins="fd", color=opts.pass_color, edgecolor=tc["fig_bg"], alpha=0.85, linewidth=0.5)
+        x_tr = ax.get_xaxis_transform()
         for sp in specs[:1]:
             if sp.get("USL") is not None:
-                ax.axvline(sp["USL"], color=opts.fail_color, linestyle="--", linewidth=1.6, label=f"USL {sp['USL']:g}")
+                ax.axvline(sp["USL"], color=opts.fail_color, linestyle="--", linewidth=1.6, label="_nolegend_")
+                ax.text(sp["USL"], 0.98, f"USL {sp['USL']:g}", transform=x_tr, color=opts.fail_color, fontsize=7.5, fontweight="bold", ha="center", va="top", bbox=dict(boxstyle="round,pad=0.15", facecolor=tc["ax_bg"], edgecolor=opts.fail_color, alpha=0.85))
             if sp.get("LSL") is not None:
-                ax.axvline(sp["LSL"], color=opts.fail_color, linestyle="--", linewidth=1.6, label=f"LSL {sp['LSL']:g}")
+                ax.axvline(sp["LSL"], color=opts.fail_color, linestyle="--", linewidth=1.6, label="_nolegend_")
+                ax.text(sp["LSL"], 0.98, f"LSL {sp['LSL']:g}", transform=x_tr, color=opts.fail_color, fontsize=7.5, fontweight="bold", ha="center", va="top", bbox=dict(boxstyle="round,pad=0.15", facecolor=tc["ax_bg"], edgecolor=opts.fail_color, alpha=0.85))
             if sp.get("Target") is not None:
-                ax.axvline(sp["Target"], color="#16a34a", linestyle="-.", linewidth=1.4, label=f"{sp['Target']:g}")
+                ax.axvline(sp["Target"], color="#16a34a", linestyle="-.", linewidth=1.4, label="_nolegend_")
+                ax.text(sp["Target"], 0.90, f"{sp['Target']:g}", transform=x_tr, color="#16a34a", fontsize=7.5, fontweight="bold", ha="center", va="top", bbox=dict(boxstyle="round,pad=0.15", facecolor=tc["ax_bg"], edgecolor="#16a34a", alpha=0.85))
         ax.set_xlabel(tr("axis_meas_value", lang), fontsize=9.5, color=tc["muted"])
         ax.set_ylabel(tr("axis_frequency", lang), fontsize=9.5, color=tc["muted"])
 
@@ -2323,10 +2376,10 @@ def render_chart(
 
     locked_y = opts.y_min is not None or opts.y_max is not None
     if chart_type == "Vendor Comparison Chart" and labels is not None and vendor_mean_rows:
-        _draw_top_per_factor_means(ax, x, vendor_mean_rows, tc=tc, n_cols_grid=1, locked_y=locked_y)
+        _draw_top_per_factor_means(ax, x, vendor_mean_rows, tc=tc, n_cols_grid=1, locked_y=locked_y, decimals=opts.mean_decimals)
     elif chart_type in ("Multi-Line Trend Chart", "Box Plot by Vendor", "Average Trend Chart") and "Per Factor" in (opts.caption_stats or ()):
         col_means = values.mean(axis=0).to_numpy(dtype=float)
-        _draw_top_per_factor_means(ax, x, [("Mean", col_means, opts.mean_color)], tc=tc, n_cols_grid=1, locked_y=locked_y)
+        _draw_top_per_factor_means(ax, x, [("Mean", col_means, opts.mean_color)], tc=tc, n_cols_grid=1, locked_y=locked_y, decimals=opts.mean_decimals)
 
     handles, leg_labels = ax.get_legend_handles_labels()
     if handles:
@@ -2589,6 +2642,7 @@ def render_topsub_fatp_boxplot(
             tc=tc,
             n_cols_grid=n_cols_grid,
             locked_y=(opts.y_min is not None or opts.y_max is not None),
+            decimals=opts.mean_decimals,
         )
 
     for r in range(n_rows):
@@ -2653,8 +2707,10 @@ def render_topsub_fatp_fail_lines(
     specs_resolved = specs if specs is not None else spec_limits_for_columns(labels, spec_mode, usl, target, lsl, None)
 
     alias_map = {_norm_key(k): _norm_key(v) for k, v in (sn_aliases or {}).items() if _norm_key(k) and _norm_key(v)}
+    hl_list = _active_highlight_set(opts)
+    hl_resolved = [alias_map.get(_norm_key(s), _norm_key(s)) for s in hl_list if _norm_key(s)]
     resolved_sns = [alias_map.get(_norm_key(s), _norm_key(s)) for s in fail_sns if _norm_key(s)]
-    unique_sns = list(dict.fromkeys(s for s in resolved_sns if s))
+    unique_sns = list(dict.fromkeys(s for s in (*resolved_sns, *hl_resolved) if s))
     if not unique_sns:
         fig_w, fig_h = _apply_stretch_size(12.0, 6.2, stretch_x, stretch_y)
         fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
@@ -2703,14 +2759,15 @@ def render_topsub_fatp_fail_lines(
     x = np.arange(len(labels))
     fatp_color = opts.pass_color or "#2563eb"
     ts_color = opts.fail_color or "#dc2626"
-    hl_list = _active_highlight_set(opts)
-    hl_set = set(hl_list) | {_norm_key(s) for s in hl_list if _norm_key(s)}
+    hl_set = set(hl_list) | {_norm_key(s) for s in hl_list if _norm_key(s)} | set(hl_resolved)
+    sel_fail_resolved = {alias_map.get(_norm_key(s), _norm_key(s)) for s in (opts.selected_fail_sns or ()) if _norm_key(s)}
 
     for idx_panel, sn_key in enumerate(shown_sns):
         r, c = divmod(idx_panel, n_cols_grid)
         ax = axes[r, c]
         is_hl = bool(hl_set and (sn_key in hl_set or _norm_key(sn_key) in hl_set))
-        dim_alpha = 0.18 if (hl_set and not is_hl) else 1.0
+        is_sel_fail = bool(sel_fail_resolved and (_norm_key(sn_key) in sel_fail_resolved or sn_key in sel_fail_resolved))
+        dim_alpha = 0.18 if (hl_set and not is_hl and not is_sel_fail) else 1.0
         lw = 2.6 if is_hl else 1.8
         hl_col = _highlight_color_for_sn(sn_key, hl_list, opts) if is_hl else fatp_color
 
@@ -2744,6 +2801,7 @@ def render_topsub_fatp_fail_lines(
             _draw_top_per_factor_means(
                 ax, x, rows_pf, tc=tc, n_cols_grid=n_cols_grid,
                 locked_y=(opts.y_min is not None or opts.y_max is not None),
+                decimals=opts.mean_decimals,
             )
         if c == 0:
             ax.set_ylabel(tr("axis_meas_value", lang), fontsize=8.5, color=tc["muted"])

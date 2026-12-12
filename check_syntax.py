@@ -10,6 +10,7 @@ MODULES = (
     "run_app.py",
     "deduplication_fix.py",
     "insight_raw_reader.py",
+    "bm_parser.py",
     "cosmetic_charts.py",
     "chart_viewer.py",
     "ui_shared.py",

@@ -11,9 +11,10 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 import pandas as pd
 from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QDrag, QFont
+from PySide6.QtGui import QAction, QColor, QDrag, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -329,6 +330,7 @@ class JMPTabulateWindow(QMainWindow):
         self._build_ui()
         self._populate_columns()
 
+        self._model.dataChanged.connect(self._populate_columns)
         self._model.dataChanged.connect(self._recompute_table)
         self._model.specsChanged.connect(self._recompute_table)
         self._model.rowStatesChanged.connect(self._recompute_table)
@@ -383,9 +385,17 @@ class JMPTabulateWindow(QMainWindow):
         btn_row1.addWidget(self.btn_done)
         side_lay.addLayout(btn_row1)
 
+        btn_row2 = QHBoxLayout()
+        btn_row2.setSpacing(4)
         self.btn_export = QPushButton("Export Excel/CSV")
         self.btn_export.clicked.connect(self._export_table)
-        side_lay.addWidget(self.btn_export)
+        btn_row2.addWidget(self.btn_export)
+
+        self.btn_copy_image = QPushButton("Copy Table as Image")
+        self.btn_copy_image.setToolTip("Copy the full Tabulate table as a high-DPI image to clipboard")
+        self.btn_copy_image.clicked.connect(self._copy_table_image)
+        btn_row2.addWidget(self.btn_copy_image)
+        side_lay.addLayout(btn_row2)
 
         # Side-by-side: ▾ N Columns & Statistics
         lists_row = QHBoxLayout()
@@ -557,10 +567,11 @@ class JMPTabulateWindow(QMainWindow):
         self.col_list.clear()
         for col in self._model.df.columns:
             col_name = str(col)
-            if query and query not in col_name.lower():
+            display_name = self._model.display_column_name(col_name)
+            if query and query not in col_name.lower() and query not in display_name.lower():
                 continue
             col_type = self._model.column_types.get(col_name, "Character")
-            item = QListWidgetItem(make_column_icon(col_type), col_name)
+            item = QListWidgetItem(make_column_icon(col_type), display_name)
             item.setData(Qt.ItemDataRole.UserRole, col_name)
             self.col_list.addItem(item)
 
@@ -1151,6 +1162,66 @@ class JMPTabulateWindow(QMainWindow):
 
         wb.save(target)
         return True
+
+    def get_table_dataframe(self) -> pd.DataFrame:
+        """Return a copy of the current computed Tabulate DataFrame."""
+        return self._current_df.copy()
+
+    def export_table_dataframe(self) -> pd.DataFrame:
+        """Alias for get_table_dataframe() for report-export callers."""
+        return self.get_table_dataframe()
+
+    def render_table_pixmap(self, dpr: float = 2.0) -> QPixmap:
+        """Render the full result_table (unclipped by scrollbars) onto a high-DPI QPixmap."""
+        rows = self.result_table.rowCount()
+        cols = self.result_table.columnCount()
+        if rows == 0 or cols == 0 or self._result_stack.currentIndex() == 0:
+            return QPixmap()
+
+        frame_w = self.result_table.frameWidth()
+        total_w = sum(self.result_table.columnWidth(c) for c in range(cols)) + 2 * frame_w
+        total_h = sum(self.result_table.rowHeight(r) for r in range(rows)) + 2 * frame_w
+        if self.result_table.verticalHeader().isVisible():
+            total_w += self.result_table.verticalHeader().width()
+        if self.result_table.horizontalHeader().isVisible():
+            total_h += self.result_table.horizontalHeader().height()
+
+        total_w = max(total_w, 1)
+        total_h = max(total_h, 1)
+
+        old_hbar = self.result_table.horizontalScrollBarPolicy()
+        old_vbar = self.result_table.verticalScrollBarPolicy()
+        old_min = self.result_table.minimumSize()
+        old_max = self.result_table.maximumSize()
+        old_size = self.result_table.size()
+
+        pix = QPixmap(int(total_w * dpr), int(total_h * dpr))
+        pix.setDevicePixelRatio(dpr)
+        pix.fill(Qt.GlobalColor.white)
+
+        try:
+            self.result_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.result_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.result_table.setFixedSize(total_w, total_h)
+            painter = QPainter(pix)
+            self.result_table.render(painter, QPoint())
+            painter.end()
+        finally:
+            self.result_table.setMinimumSize(old_min)
+            self.result_table.setMaximumSize(old_max)
+            self.result_table.resize(old_size)
+            self.result_table.setHorizontalScrollBarPolicy(old_hbar)
+            self.result_table.setVerticalScrollBarPolicy(old_vbar)
+
+        return pix
+
+    def _copy_table_image(self) -> None:
+        pix = self.render_table_pixmap()
+        if pix.isNull():
+            self.statusBar().showMessage("No Tabulate table to copy.", 4000)
+            return
+        QApplication.clipboard().setPixmap(pix)
+        self.statusBar().showMessage("Copied Tabulate table image to clipboard.", 4000)
 
     def _export_table(self) -> bool:
         return self._export_to_file()

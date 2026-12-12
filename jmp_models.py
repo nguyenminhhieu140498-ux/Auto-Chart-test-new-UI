@@ -51,6 +51,7 @@ class JMPDataTableModel(QObject):
         specs_by_col: dict[str, dict[str, float | None]] | None = None,
         sn_column: str = "",
         column_types: dict[str, str] | None = None,
+        column_sources: dict[str, str] | None = None,
         selected_rows: set[int] | None = None,
         excluded_rows: set[int] | None = None,
         hidden_rows: set[int] | None = None,
@@ -76,6 +77,12 @@ class JMPDataTableModel(QObject):
                 self.column_types[col_name] = provided_types[col_name]
             else:
                 self.column_types[col_name] = _detect_column_type(self.df[col])
+
+        self.column_sources: dict[str, str] = (
+            {str(k): str(v) for k, v in column_sources.items()}
+            if column_sources is not None
+            else {}
+        )
 
         n_rows = len(self.df)
         self.selected_rows: set[int] = self._filter_valid_rows(selected_rows or set(), n_rows)
@@ -132,6 +139,46 @@ class JMPDataTableModel(QObject):
             for col in self.df.columns
             if self.column_types.get(str(col)) != "Numeric"
         ]
+
+    @staticmethod
+    def strip_source_prefix(col: str) -> str:
+        """Strip any leading 'ML: ', 'BM: ', or 'Raw: ' source prefix from a column name."""
+        for prefix in ("ML: ", "BM: ", "Raw: "):
+            if col.startswith(prefix):
+                return col[len(prefix):]
+        return col
+
+    def display_column_name(self, col: str) -> str:
+        """Return display column name with 'ML: ' / 'BM: ' / 'Raw: ' prefix if set in column_sources."""
+        if col.startswith(("ML: ", "BM: ", "Raw: ")):
+            return col
+        src = self.column_sources.get(col, "")
+        if src in ("ML", "BM", "Raw"):
+            return f"{src}: {col}"
+        return col
+
+    def export_dataframe(self, active_only: bool = False) -> pd.DataFrame:
+        """Return a copy of df with guaranteed clean unprefixed column names."""
+        df_out = self.active_dataframe() if active_only else self.df.copy()
+        df_out.columns = [self.strip_source_prefix(str(c)) for c in df_out.columns]
+        return df_out
+
+    def set_column_type(self, col: str, new_type: str, *, emit_signal: bool = True) -> bool:
+        """Convert a column between Numeric ('Continuous') and Character ('Nominal')."""
+        if col not in self.df.columns:
+            return False
+        norm = new_type.strip().lower()
+        if norm in ("numeric", "continuous"):
+            self.df[col] = pd.to_numeric(self.df[col], errors="coerce")
+            self.column_types[col] = "Numeric"
+        elif norm in ("character", "nominal"):
+            self.df[col] = self.df[col].where(self.df[col].notna(), "").astype(str)
+            self.column_types[col] = "Character"
+        else:
+            return False
+        if emit_signal:
+            self.dataChanged.emit()
+        return True
 
     def active_dataframe(self) -> pd.DataFrame:
         """Return a copy of df with excluded_rows removed."""
@@ -261,6 +308,11 @@ def stack_dataframe(
             for c in kept_non_stacked + valid_stack_cols
             if c in model.specs_by_col
         }
+        new_sources = {
+            c: model.column_sources[c]
+            for c in kept_non_stacked
+            if c in model.column_sources
+        }
         return JMPDataTableModel(
             df=empty_df,
             name=output_name,
@@ -268,6 +320,7 @@ def stack_dataframe(
             specs_by_col=new_specs,
             sn_column=model.sn_column if model.sn_column in empty_cols else "",
             column_types=col_types,
+            column_sources=new_sources,
         )
 
     n_rows = len(df)
@@ -315,6 +368,11 @@ def stack_dataframe(
             new_specs[col] = dict(model.specs_by_col[col])
 
     sn_col = model.sn_column if model.sn_column in ordered_cols else ""
+    new_sources = {
+        c: model.column_sources[c]
+        for c in kept_non_stacked
+        if c in model.column_sources
+    }
 
     return JMPDataTableModel(
         df=result_df,
@@ -323,4 +381,5 @@ def stack_dataframe(
         specs_by_col=new_specs,
         sn_column=sn_col,
         column_types=col_types,
+        column_sources=new_sources,
     )

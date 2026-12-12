@@ -18,7 +18,7 @@ from PySide6.QtCore import (
     QSize,
     Qt,
 )
-from PySide6.QtGui import QAction, QBrush, QCloseEvent, QColor, QFont, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QBrush, QCloseEvent, QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -194,7 +194,7 @@ class _VirtualDataFrameModel(QAbstractTableModel):
             if not (0 <= section < len(self._col_names)):
                 return None
             if role == Qt.ItemDataRole.DisplayRole:
-                return self._col_names[section]
+                return self._data_model.display_column_name(self._col_names[section])
             if role == Qt.ItemDataRole.DecorationRole:
                 return self._icon_numeric if self._col_is_numeric[section] else self._icon_char
             if role == Qt.ItemDataRole.ToolTipRole:
@@ -203,7 +203,8 @@ class _VirtualDataFrameModel(QAbstractTableModel):
                 spec_str = ""
                 if lsl is not None or usl is not None:
                     spec_str = f"\nLSL={lsl}, USL={usl}"
-                return f"{self._col_names[section]} ({ctype}){spec_str}"
+                disp = self._data_model.display_column_name(self._col_names[section])
+                return f"{disp} ({ctype}){spec_str}"
             return None
 
         if orientation == Qt.Orientation.Vertical:
@@ -618,6 +619,13 @@ class JMPDataTableWindow(QMainWindow):
         self.act_filter.toggled.connect(self._on_toggle_filter_bar)
         tb.addAction(self.act_filter)
 
+        self.act_convert_type = QAction(self._make_convert_type_icon(), "Num ↔ Char", self)
+        self.act_convert_type.setToolTip(
+            "Convert selected column(s) between Numeric (Continuous) and Character (Nominal)"
+        )
+        self.act_convert_type.triggered.connect(self._on_toggle_selected_column_types)
+        tb.addAction(self.act_convert_type)
+
         tb.addSeparator()
 
         self.act_graph_builder = QAction(make_datatable_toolbar_icon("Graph Builder", 24), "Graph Builder", self)
@@ -714,6 +722,8 @@ class JMPDataTableWindow(QMainWindow):
 
         self.list_columns = QListWidget()
         self.list_columns.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.list_columns.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list_columns.customContextMenuRequested.connect(self._on_sidebar_col_context_menu)
         self.list_columns.itemSelectionChanged.connect(self._on_sidebar_col_selection_changed)
         self.list_columns.itemClicked.connect(self._on_sidebar_col_clicked)
         cols_lay.addWidget(self.list_columns, 1)
@@ -814,12 +824,13 @@ class JMPDataTableWindow(QMainWindow):
 
         for col in self._model.df.columns:
             col_name = str(col)
+            display_name = self._model.display_column_name(col_name)
             col_type = self._model.column_types.get(col_name, "Character")
             icon = self._icon_numeric if col_type == "Numeric" else self._icon_char
-            item = QListWidgetItem(icon, col_name)
+            item = QListWidgetItem(icon, display_name)
             item.setData(Qt.ItemDataRole.UserRole, col_name)
             self.list_columns.addItem(item)
-            self.combo_filter_col.addItem(col_name, col_name)
+            self.combo_filter_col.addItem(display_name, col_name)
 
         self.combo_filter_col.blockSignals(False)
         self._update_column_count_label()
@@ -852,7 +863,73 @@ class JMPDataTableWindow(QMainWindow):
         for i in range(self.list_columns.count()):
             item = self.list_columns.item(i)
             col_name = str(item.data(Qt.ItemDataRole.UserRole))
-            item.setHidden(bool(query) and query not in col_name.lower())
+            disp_name = item.text().lower()
+            item.setHidden(bool(query) and query not in col_name.lower() and query not in disp_name)
+
+    @staticmethod
+    def _make_convert_type_icon() -> QIcon:
+        pm = QPixmap(24, 24)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        f = QFont("Arial", 8, QFont.Weight.Bold)
+        p.setFont(f)
+        p.setPen(QColor("#2563eb"))
+        p.drawText(0, 0, 24, 12, Qt.AlignmentFlag.AlignCenter, "123")
+        p.setPen(QColor("#dc2626"))
+        p.drawText(0, 11, 24, 12, Qt.AlignmentFlag.AlignCenter, "Abc")
+        p.end()
+        return QIcon(pm)
+
+    def _selected_sidebar_columns(self) -> list[str]:
+        return [
+            str(item.data(Qt.ItemDataRole.UserRole))
+            for item in self.list_columns.selectedItems()
+            if item.data(Qt.ItemDataRole.UserRole)
+        ]
+
+    def _convert_columns_type(self, cols: list[str], target_type: str) -> None:
+        if not cols:
+            return
+        changed = 0
+        for col in cols:
+            if self._model.set_column_type(col, target_type, emit_signal=False):
+                changed += 1
+        if changed == 0:
+            return
+        self._model.dataChanged.emit()
+        # Re-select converted columns in the sidebar
+        target_set = set(cols)
+        for i in range(self.list_columns.count()):
+            item = self.list_columns.item(i)
+            if str(item.data(Qt.ItemDataRole.UserRole)) in target_set:
+                item.setSelected(True)
+        label = "Numeric (Continuous)" if target_type.lower() in ("numeric", "continuous") else "Character (Nominal)"
+        self._status_bar.showMessage(f"Converted {changed} column(s) to {label}", 4000)
+
+    def _on_sidebar_col_context_menu(self, pos) -> None:
+        clicked_item = self.list_columns.itemAt(pos)
+        if clicked_item is not None and not clicked_item.isSelected():
+            self.list_columns.clearSelection()
+            clicked_item.setSelected(True)
+        cols = self._selected_sidebar_columns()
+        if not cols:
+            return
+        menu = QMenu(self)
+        act_num = menu.addAction("Convert to Numeric (Continuous)")
+        act_num.triggered.connect(lambda: self._convert_columns_type(cols, "Numeric"))
+        act_char = menu.addAction("Convert to Character (Nominal)")
+        act_char.triggered.connect(lambda: self._convert_columns_type(cols, "Character"))
+        menu.exec(self.list_columns.viewport().mapToGlobal(pos))
+
+    def _on_toggle_selected_column_types(self) -> None:
+        cols = self._selected_sidebar_columns()
+        if not cols:
+            self._status_bar.showMessage("Select one or more columns in the Columns list to convert type.", 4000)
+            return
+        all_numeric = all(self._model.column_types.get(c, "Character") == "Numeric" for c in cols)
+        target_type = "Character" if all_numeric else "Numeric"
+        self._convert_columns_type(cols, target_type)
 
     def _on_sidebar_col_selection_changed(self) -> None:
         self._update_column_count_label()
@@ -1091,7 +1168,7 @@ class JMPDataTableWindow(QMainWindow):
         )
         if not path:
             return False
-        df_out = self._model.active_dataframe()
+        df_out = self._model.export_dataframe(active_only=True)
         out_path = Path(path)
         try:
             if out_path.suffix.lower() == ".csv":

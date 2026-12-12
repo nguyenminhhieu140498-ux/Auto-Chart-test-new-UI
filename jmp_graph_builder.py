@@ -3,11 +3,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 import io
+import math
 import os
 from pathlib import Path
 from typing import Any
 
+import matplotlib.image as mpimg
 import matplotlib.pyplot as plt
+from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.patches import Rectangle
 from matplotlib.path import Path as MplPath
 import numpy as np
@@ -16,13 +19,16 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from matplotlib.ticker import AutoMinorLocator, MultipleLocator
 from matplotlib.widgets import RectangleSelector
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QSize, Qt, Signal
+from PySide6.QtCore import QBuffer, QEvent, QEventLoop, QIODevice, QMimeData, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QCursor, QDrag, QIcon, QImage, QPainter, QPen, QPixmap, QPolygon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
+    QColorDialog,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -37,6 +43,8 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QRadioButton,
+    QScrollArea,
     QSlider,
     QSpinBox,
     QSplitter,
@@ -46,12 +54,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cosmetic_charts import (
-    configure_matplotlib_fonts,
-    export_pdf_report,
-    export_pptx_report,
-    vendor_commonality_summary,
-)
+from cosmetic_charts import configure_matplotlib_fonts
 from i18n import DEFAULT_LANGUAGE
 from jmp_axis_dialog import AxisSettings, JMPAxisSettingsDialog, JMPXAxisSettingsDialog, ReferenceLineSpec
 from jmp_icons import make_column_icon, make_element_icon, make_tool_cursor, make_toolbar_icon
@@ -168,6 +171,7 @@ class _DropZoneWidget(QFrame):
         self.zone_name = zone_name
         self._vertical = vertical
         self._column_name: str | None = None
+        self._display_name: str | None = None
         self._drag_start_pos: QPoint | None = None
 
         self.setAcceptDrops(True)
@@ -198,12 +202,14 @@ class _DropZoneWidget(QFrame):
     def column_name(self) -> str | None:
         return self._column_name
 
-    def set_column(self, col_name: str | None) -> None:
+    def set_column(self, col_name: str | None, display_name: str | None = None) -> None:
         clean = str(col_name).strip() if col_name else None
         self._column_name = clean or None
+        disp = str(display_name).strip() if display_name else None
+        self._display_name = (disp or self._column_name) if self._column_name else None
         self._apply_idle_style()
         self.setToolTip(
-            f"{self.zone_name}: {self._column_name} (drag out to delete, right-click to clear)"
+            f"{self.zone_name}: {self._display_name} (drag out to delete, right-click to clear)"
             if self._column_name
             else f"Drop column here for {self.zone_name}"
         )
@@ -214,10 +220,11 @@ class _DropZoneWidget(QFrame):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         if self._column_name:
+            shown = self._display_name or self._column_name
             text = (
-                f"{self.zone_name}: {self._column_name}"
+                f"{self.zone_name}: {shown}"
                 if self.zone_name in ("Overlay", "Color", "Size", "Interval")
-                else self._column_name
+                else shown
             )
             p.setPen(QColor("#1f2328"))
             font = p.font()
@@ -342,6 +349,7 @@ class JMPGraphBuilderWindow(QMainWindow):
         self._pan_drag: dict[str, Any] | None = None
         self._axis_drag: dict[str, Any] | None = None
         self._local_filter_panel: JMPLocalDataFilterPanel | None = None
+        self._custom_color_overrides: dict[str, str] = {}
 
         self._build_ui()
         self._populate_columns()
@@ -624,7 +632,13 @@ class JMPGraphBuilderWindow(QMainWindow):
         self.canvas.mpl_connect("button_press_event", self._on_canvas_click)
         self.canvas.mpl_connect("motion_notify_event", self._on_canvas_hover)
         self.canvas.mpl_connect("button_release_event", self._on_canvas_release)
-        c_grid.addWidget(self.canvas, 2, 1)
+        self.canvas_scroll = QScrollArea()
+        self.canvas_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.canvas_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.canvas_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.canvas_scroll.setWidgetResizable(True)
+        self.canvas_scroll.setWidget(self.canvas)
+        c_grid.addWidget(self.canvas_scroll, 2, 1)
 
         c_grid.addWidget(_make_zone("Group Y", vertical=True, min_w=26, max_w=32, min_h=260), 2, 2)
 
@@ -661,6 +675,10 @@ class JMPGraphBuilderWindow(QMainWindow):
         self.main_splitter.setStretchFactor(1, 0)
         self.main_splitter.setStretchFactor(2, 1)
 
+    def _display_col(self, col_name: str) -> str:
+        fn = getattr(self._model, "display_column_name", None)
+        return fn(col_name) if callable(fn) else col_name
+
     # ── Columns & Drop-Zone Management ───────────────────────────────────
     def _populate_columns(self) -> None:
         self.col_list.clear()
@@ -668,7 +686,8 @@ class JMPGraphBuilderWindow(QMainWindow):
         self.lbl_cols_hdr.setText(f"▾ {len(cols)} Columns")
         for c in cols:
             ctype = self._model.column_types.get(c, "Character")
-            it = QListWidgetItem(make_column_icon(ctype, size=13), c)
+            disp = self._display_col(c)
+            it = QListWidgetItem(make_column_icon(ctype, size=13), disp)
             it.setData(Qt.ItemDataRole.UserRole, c)
             self.col_list.addItem(it)
 
@@ -676,7 +695,9 @@ class JMPGraphBuilderWindow(QMainWindow):
         q = text.strip().casefold()
         for i in range(self.col_list.count()):
             it = self.col_list.item(i)
-            it.setHidden(bool(q) and q not in it.text().casefold())
+            raw_col = str(it.data(Qt.ItemDataRole.UserRole) or "")
+            match = (q in it.text().casefold()) or (q in raw_col.casefold())
+            it.setHidden(bool(q) and not match)
 
     def _on_col_context_menu(self, pos: QPoint) -> None:
         it = self.col_list.itemAt(pos)
@@ -797,7 +818,7 @@ class JMPGraphBuilderWindow(QMainWindow):
         elif zone_name in self._extra_zones:
             self._extra_zones[zone_name] = clean
         if zone_name in self._zone_widgets:
-            self._zone_widgets[zone_name].set_column(clean)
+            self._zone_widgets[zone_name].set_column(clean, self._display_col(clean) if clean else None)
 
     def assign_zone(self, zone_name: str, col_name: str | None) -> None:
         self._push_undo_state()
@@ -1149,6 +1170,10 @@ class JMPGraphBuilderWindow(QMainWindow):
 
     def _on_data_changed(self) -> None:
         self._populate_columns()
+        for zname, zw in self._zone_widgets.items():
+            col = zw.column_name()
+            if col:
+                zw.set_column(col, self._display_col(col))
         self.render_graph()
 
     # ── Right Legend Panel ───────────────────────────────────────────────
@@ -1190,6 +1215,14 @@ class JMPGraphBuilderWindow(QMainWindow):
         self._syncing_selection = False
         self.render_graph()
 
+    def _on_legend_color_clicked(self, label: str, current_hex: str) -> None:
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        chosen = QColorDialog.getColor(QColor(str(current_hex)), self, f"Choose Color for {label}")
+        if chosen.isValid():
+            self._custom_color_overrides[label] = chosen.name()
+            self.render_graph()
+
     def _update_legend_panel(
         self,
         title: str,
@@ -1207,18 +1240,34 @@ class JMPGraphBuilderWindow(QMainWindow):
         if not entries:
             return
         if title:
-            lbl_t = QLabel(title)
+            lbl_t = QLabel(self._display_col(title))
             lbl_t.setWordWrap(True)
             lbl_t.setStyleSheet("font-weight: 700; font-size: 11px; color: #1f2328;")
             self.legend_layout.addWidget(lbl_t)
         sel_rows = self._model.selected_rows
         for entry in entries[:14]:
             label = str(entry[0])
-            hex_col = entry[1]
-            kind = entry[2] if len(entry) > 2 else "line"
+            hex_col = self._custom_color_overrides.get(label, str(entry[1]))
+
+            row_w = QWidget()
+            row_lay = QHBoxLayout(row_w)
+            row_lay.setContentsMargins(0, 0, 0, 0)
+            row_lay.setSpacing(4)
+
+            btn_swatch = QPushButton()
+            btn_swatch.setFixedSize(22, 14)
+            btn_swatch.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_swatch.setToolTip("Click to change line color")
+            btn_swatch.setStyleSheet(
+                f"QPushButton {{ background-color: {hex_col}; border: 1px solid #64748b; border-radius: 2px; }}"
+                f"QPushButton:hover {{ border: 1.5px solid #1e293b; }}"
+            )
+            btn_swatch.clicked.connect(
+                lambda _=False, lbl=label, hc=hex_col: self._on_legend_color_clicked(lbl, hc)
+            )
+            row_lay.addWidget(btn_swatch)
+
             btn = QPushButton(label)
-            btn.setIcon(self._make_legend_icon(str(hex_col), str(kind)))
-            btn.setIconSize(QSize(14, 14))
             btn.setCheckable(True)
             is_active = False
             if color_source and active_df is not None and color_source in active_df.columns and sel_rows:
@@ -1234,7 +1283,8 @@ class JMPGraphBuilderWindow(QMainWindow):
             )
             if color_source:
                 btn.clicked.connect(lambda _=False, lbl=label, cs=color_source: self._on_legend_item_clicked(lbl, cs))
-            self.legend_layout.addWidget(btn)
+            row_lay.addWidget(btn, 1)
+            self.legend_layout.addWidget(row_w)
 
     # ── Axis Settings & Reference Line Application ───────────────────────
     def _apply_jmp_axis_settings(self, ax, settings: AxisSettings, is_y: bool = True) -> None:
@@ -1295,17 +1345,23 @@ class JMPGraphBuilderWindow(QMainWindow):
     @staticmethod
     def _compute_label_layout(n_items: int, panel_w_in: float, max_chars: int) -> tuple[float, float]:
         slot_pt = (panel_w_in * 72.0) / max(1, n_items)
-        horiz_w = max_chars * 4.6 + 4.0
-        if slot_pt >= horiz_w:
-            angle = 0.0
-            font_pt = min(8.2, max(6.2, slot_pt / max(3.5, max_chars * 0.72)))
-        elif slot_pt >= 10.5:
-            angle = 38.0
-            font_pt = min(7.4, max(5.2, slot_pt * 0.52))
-        else:
-            angle = 90.0
-            font_pt = min(7.0, max(4.2, slot_pt * 0.80))
-        return angle, font_pt
+        mc = max(1, max_chars)
+        # 0 deg horizontal if label fits comfortably in slot_pt * 0.90
+        horiz_w_min = mc * 5.8 * 0.58 + 2.0
+        if horiz_w_min <= slot_pt * 0.90:
+            font_pt = min(8.5, max(5.8, (slot_pt * 0.90 - 2.0) / (mc * 0.58)))
+            return 0.0, font_pt
+
+        # Progressively test angles 30, 45, 60, 75, 90 for smallest non-overlapping angle
+        cand_fs = min(8.2, max(4.8, slot_pt * 0.85))
+        for deg in (30.0, 45.0, 60.0, 75.0, 90.0):
+            rad = math.radians(deg)
+            proj_w = (mc * cand_fs * 0.56) * math.cos(rad) + cand_fs * math.sin(rad)
+            if proj_w <= slot_pt * 0.88:
+                font_pt = min(8.2, max(4.8, cand_fs))
+                return deg, font_pt
+
+        return 90.0, min(8.2, max(4.8, slot_pt * 0.85))
 
     def _draw_caption_box(
         self,
@@ -1346,22 +1402,32 @@ class JMPGraphBuilderWindow(QMainWindow):
             stat_vals = np.array([_calc_stat(sub.loc[sub[x_col].astype(str) == c, y_col]) for c in x_categories], dtype=float)
             n_pts = len(x_categories)
             fig_w = float(self.figure.get_figwidth())
-            panel_w_in = fig_w / max(1, n_cols_grid)
-            angle, fs = self._compute_label_layout(n_pts, panel_w_in, max_chars=dec + 3)
+            panel_w_in = (fig_w * 0.86) / max(1, n_cols_grid)
+            max_val_chars = max([len(_fmt_val(v)) for v in stat_vals if np.isfinite(v)] or [dec + 3])
+            angle, fs = self._compute_label_layout(n_pts, panel_w_in, max_chars=max_val_chars)
 
             locked_y = self._y_axis_settings.minimum is not None or self._y_axis_settings.maximum is not None
             if not locked_y and not any(getattr(a, "_caption_ylim_padded", False) for a in ax.get_shared_y_axes().get_siblings(ax)):
                 y_lo, y_hi = ax.get_ylim()
                 y_span = max(1e-9, y_hi - y_lo)
-                headroom = 0.24 if angle >= 85.0 else (0.18 if angle > 0.0 else 0.12)
+                lbl_h_pt = max_val_chars * fs * 0.62 * math.sin(math.radians(angle)) + fs * 1.4
+                headroom = max(0.15, min(0.46, lbl_h_pt / 135.0 + 0.09))
                 if ypos_mode == "Bottom":
                     ax.set_ylim(y_lo - y_span * headroom, y_hi)
                 else:
                     ax.set_ylim(y_lo, y_hi + y_span * headroom)
                 ax._caption_ylim_padded = True
 
-            y_ax = 0.985 if ypos_mode == "Top" else 0.02
-            va = "top" if ypos_mode == "Top" else "bottom"
+            # Place stat title ("Mean") in top-right sub-band and Mean values cleanly below it without collision
+            if ypos_mode == "Top":
+                y_title = 0.988
+                y_ax = 0.922
+                va = "top"
+            else:
+                y_title = 0.012
+                y_ax = 0.078
+                va = "bottom"
+
             if angle >= 85.0:
                 ha = "center"
             elif angle > 0.0:
@@ -1389,15 +1455,15 @@ class JMPGraphBuilderWindow(QMainWindow):
                     )
             ax.text(
                 0.992,
-                y_ax,
+                y_title,
                 stat_name,
                 transform=ax.transAxes,
                 ha="right",
                 va=va,
-                fontsize=max(5.5, fs + 0.3),
+                fontsize=max(5.5, min(7.5, fs + 0.4)),
                 fontweight="bold",
                 color="#1e3a8a",
-                zorder=9,
+                zorder=10,
                 clip_on=True,
             )
         else:
@@ -1613,6 +1679,9 @@ class JMPGraphBuilderWindow(QMainWindow):
         col_col = self._zone_values.get("Color")
 
         if not y_col and not x_col:
+            self.canvas_scroll.setWidgetResizable(True)
+            self.canvas.setMinimumSize(0, 0)
+            self.canvas.setMaximumSize(16777215, 16777215)
             ax = self.figure.add_subplot(111)
             ax.set_facecolor("#ffffff")
             ax.text(0.5, 0.5, "Drag variables into drop zones", ha="center", va="center", fontsize=17, fontweight="bold", color="#b0b4bc", transform=ax.transAxes)
@@ -1632,6 +1701,9 @@ class JMPGraphBuilderWindow(QMainWindow):
             lmask = self._local_filter_panel.compute_mask(active_df)
             active_df = active_df.loc[lmask]
         if active_df.empty:
+            self.canvas_scroll.setWidgetResizable(True)
+            self.canvas.setMinimumSize(0, 0)
+            self.canvas.setMaximumSize(16777215, 16777215)
             ax = self.figure.add_subplot(111)
             ax.set_facecolor("#ffffff")
             ax.text(0.5, 0.5, "No matching rows", ha="center", va="center", fontsize=13, color="#6b7280", transform=ax.transAxes)
@@ -1648,6 +1720,26 @@ class JMPGraphBuilderWindow(QMainWindow):
         gy_vals = list(dict.fromkeys(active_df[gy_col].astype(str).tolist()))[:4] if gy_col and gy_col in active_df.columns else [None]
         n_rows_g = len(gy_vals)
         n_cols_g = len(gx_vals)
+        x_categories = self._current_x_categories(active_df)
+        n_cats_total = len(x_categories) if x_categories else 1
+
+        # Expand figure & scroll canvas for dense multi-facet grids so every category has >= 8.5pt slot width
+        dpi_val = float(self.figure.get_dpi() or 130.0)
+        if x_categories and (n_cols_g * n_cats_total > 50):
+            fig_w = max(10.0, n_cols_g * max(4.8, n_cats_total * 0.12))
+            fig_h = max(6.2, n_rows_g * 3.6)
+            self.figure.set_size_inches(fig_w, fig_h, forward=True)
+            self.canvas_scroll.setWidgetResizable(False)
+            self.canvas.setFixedSize(int(round(fig_w * dpi_val)), int(round(fig_h * dpi_val)))
+        else:
+            self.canvas_scroll.setWidgetResizable(True)
+            self.canvas.setMinimumSize(0, 0)
+            self.canvas.setMaximumSize(16777215, 16777215)
+            if n_rows_g > 1 or n_cols_g > 1:
+                self.figure.set_size_inches(max(8.6, n_cols_g * 4.6), max(5.6, n_rows_g * 3.2), forward=True)
+            else:
+                self.figure.set_size_inches(8.6, 5.6, forward=True)
+
         axes = self.figure.subplots(n_rows_g, n_cols_g, squeeze=False, sharex=True, sharey=True)
 
         sel_rows = self._model.selected_rows
@@ -1675,20 +1767,22 @@ class JMPGraphBuilderWindow(QMainWindow):
                     color_map[v] = "#4a6fd4"
                 else:
                     color_map[v] = _JMP_PALETTE[idx % len(_JMP_PALETTE)]
+                if v in self._custom_color_overrides:
+                    color_map[v] = self._custom_color_overrides[v]
             if col_col and col_col in active_df.columns:
                 legend_entries = [(v, color_map[v], "line") for v in sorted(uniq_vals)]
             elif ov_col and len(uniq_vals) <= 12:
                 legend_entries = [(v, color_map[v], "line") for v in sorted(uniq_vals)]
 
         if not legend_entries and "Line" in self._active_elements and "Box Plot" in self._active_elements:
-            legend_entries = [("Mean", "#365187", "line"), ("Data", "#222222", "box")]
+            mean_col = self._custom_color_overrides.get("Mean", "#365187")
+            data_col = self._custom_color_overrides.get("Data", "#222222")
+            legend_entries = [("Mean", mean_col, "line"), ("Data", data_col, "box")]
             self._update_legend_panel("", legend_entries, color_source=None, active_df=active_df)
         else:
             self._update_legend_panel(color_source or "", legend_entries, color_source=color_source, active_df=active_df)
 
-        x_categories = self._current_x_categories(active_df)
-
-        # Determine X label rotation (Req 1: auto-rotate 90° whenever len(x_categories) > 18 or n_cols_g > 1)
+        # Determine X label rotation
         orient = self._x_axis_settings.label_orientation
         rotate_x_vertical = bool(x_categories) and (
             orient == "Vertical" or (orient == "Automatic" and (len(x_categories) > 18 or n_cols_g > 1))
@@ -1748,19 +1842,20 @@ class JMPGraphBuilderWindow(QMainWindow):
                         n_cats = len(x_categories)
                         box_w = min(0.56, max(0.30, 18.0 / max(10, n_cats)))
                         flier_ms = 1.5 if n_cats > 35 else (2.0 if n_cats > 18 else 2.6)
+                        box_ec = self._custom_color_overrides.get("Data", "#333333")
                         ax.boxplot(
                             groups_x,
                             positions=pos_x,
                             widths=box_w,
                             patch_artist=True,
-                            boxprops={"facecolor": "#ffffff", "edgecolor": "#333333", "linewidth": 0.65},
+                            boxprops={"facecolor": "#ffffff", "edgecolor": box_ec, "linewidth": 0.65},
                             medianprops={"color": "#111111", "linewidth": 1.0},
-                            whiskerprops={"color": "#333333", "linewidth": 0.6},
-                            capprops={"color": "#333333", "linewidth": 0.6},
+                            whiskerprops={"color": box_ec, "linewidth": 0.6},
+                            capprops={"color": box_ec, "linewidth": 0.6},
                             flierprops={
                                 "marker": "o",
                                 "markersize": flier_ms,
-                                "markerfacecolor": "#333333",
+                                "markerfacecolor": box_ec,
                                 "markeredgecolor": "none",
                                 "markeredgewidth": 0,
                                 "alpha": 0.72,
@@ -1796,35 +1891,48 @@ class JMPGraphBuilderWindow(QMainWindow):
                             is_sel = bool(has_sel and any(r in sel_rows for r in row_ids))
                             is_fail_line = has_pass_fail and prio > 0
                             if is_fail_line:
-                                base_lw = 1.4
-                                base_alpha = 0.95
+                                base_lw = 1.15
+                                base_alpha = 0.92
+                            elif has_pass_fail:
+                                base_lw = 0.75
+                                base_alpha = 0.72
                             elif n_lines > 20:
-                                base_lw = 0.85
-                                base_alpha = 0.65
+                                base_lw = 0.75
+                                base_alpha = 0.72
                             else:
-                                base_lw = 1.05
-                                base_alpha = 0.88
-                            lw = 2.4 if is_sel else base_lw
-                            alpha = 1.0 if is_sel else (base_alpha if not has_sel else 0.14)
-                            zord = 7 if is_sel else (5 if prio > 0 else 4)
-                            ln = ax.plot(gx_pts, gy_pts, color=c_hex, linewidth=lw, alpha=alpha, zorder=zord, antialiased=True)[0]
+                                base_lw = 0.95
+                                base_alpha = 0.85
+                            lw = 2.1 if is_sel else (0.55 if has_sel else base_lw)
+                            alpha = 1.0 if is_sel else (0.14 if has_sel else base_alpha)
+                            zord = 12 if is_sel else (5 if prio > 0 else 4)
+                            ln = ax.plot(
+                                gx_pts,
+                                gy_pts,
+                                color=c_hex,
+                                linewidth=lw,
+                                alpha=alpha,
+                                zorder=zord,
+                                antialiased=True,
+                                picker=6,
+                            )[0]
                             lbl_txt = f"Mean({color_source}): {c_val}" if color_source else f"{ov_col}: {ov_val}"
                             self._artist_rows.append((ln, row_ids, lbl_txt))
                     else:
                         # Mean curve per Color group (or dark-blue Mean curve #365187 over Box Plots)
                         has_color_col = bool(col_col and col_col in sub.columns)
                         grp_iter = sub.groupby(sub[col_col].astype(str), sort=False) if has_color_col else [("Mean", sub)]
+                        default_mean_hex = self._custom_color_overrides.get("Mean", "#365187")
                         for g_val, grp in grp_iter:
-                            c_hex = color_map.get(g_val, "#365187") if has_color_col else "#365187"
+                            c_hex = color_map.get(g_val, default_mean_hex) if has_color_col else default_mean_hex
                             if x_categories:
                                 means = [pd.to_numeric(grp.loc[grp[x_col].astype(str) == c, y_col], errors="coerce").mean() for c in x_categories]
-                                ln = ax.plot(np.arange(len(x_categories)), means, color=c_hex, linewidth=1.35, zorder=6, antialiased=True)[0]
+                                ln = ax.plot(np.arange(len(x_categories)), means, color=c_hex, linewidth=1.25, zorder=6, antialiased=True, picker=6)[0]
                                 self._artist_rows.append((ln, grp.index.to_list(), f"Mean: {g_val}" if has_color_col else "Mean"))
                             else:
                                 gx_pts = pd.to_numeric(grp[x_col], errors="coerce").to_numpy(dtype=float) if x_col else np.arange(len(grp), dtype=float)
                                 gy_pts = pd.to_numeric(grp[y_col], errors="coerce").to_numpy(dtype=float) if y_col else np.arange(len(grp), dtype=float)
                                 order = np.argsort(gx_pts)
-                                ln = ax.plot(gx_pts[order], gy_pts[order], color=c_hex, linewidth=1.35, zorder=6, antialiased=True)[0]
+                                ln = ax.plot(gx_pts[order], gy_pts[order], color=c_hex, linewidth=1.25, zorder=6, antialiased=True, picker=6)[0]
                                 self._artist_rows.append((ln, grp.index.to_list(), f"Mean: {g_val}" if has_color_col else "Mean"))
 
                 if "Points" in self._active_elements or ("Line" not in self._active_elements and "Box Plot" not in self._active_elements):
@@ -1841,19 +1949,22 @@ class JMPGraphBuilderWindow(QMainWindow):
                     sc = ax.scatter(x_jit, yv_all, c=pt_cols, s=7, alpha=alphas, edgecolors="none", zorder=4, picker=True)
                     self._artist_rows.append((sc, sub.index.to_list(), y_col or ""))
 
+                x_angle_used = 0.0
+                x_max_chars = 1
                 self._apply_jmp_axis_settings(ax, self._y_axis_settings, is_y=True)
                 if x_categories:
                     n_cats = len(x_categories)
                     fig_w = float(self.figure.get_figwidth())
-                    panel_w_in = fig_w / max(1, n_cols_g)
-                    max_chars = max((len(str(c)) for c in x_categories), default=1)
-                    angle, fs = self._compute_label_layout(n_cats, panel_w_in, max_chars)
+                    panel_w_in = (fig_w * 0.86) / max(1, n_cols_g)
+                    x_max_chars = max((len(str(c)) for c in x_categories), default=1)
+                    angle, fs = self._compute_label_layout(n_cats, panel_w_in, x_max_chars)
                     if orient == "Vertical":
                         angle = 90.0
                     elif orient == "Slanted":
                         angle = 38.0
                     elif orient == "Horizontal":
                         angle = 0.0
+                    x_angle_used = angle
                     ax.set_xticks(
                         range(n_cats),
                         x_categories,
@@ -1868,10 +1979,10 @@ class JMPGraphBuilderWindow(QMainWindow):
                 else:
                     self._apply_jmp_axis_settings(ax, self._x_axis_settings, is_y=False)
 
+                self._draw_spec_limits_and_labels(ax, x_categories, y_col, n_rows_g, n_cols_g)
+
                 if "Caption Box (Per Factor)" in self._active_elements:
                     self._draw_caption_box(ax, x_categories, sub, x_col, y_col, n_cols_g)
-
-                self._draw_spec_limits_and_labels(ax, x_categories, y_col, n_rows_g, n_cols_g)
 
                 x_lbl_text = self._custom_xlabel if self._custom_xlabel else (x_col or "")
                 if r_i == n_rows_g - 1 and x_lbl_text:
@@ -1925,10 +2036,17 @@ class JMPGraphBuilderWindow(QMainWindow):
             )
 
         left_m = 0.085 if self._custom_ylabel else 0.065
-        top_m = 0.90 if (gx_col and gx_vals[0] is not None) else 0.98
-        right_m = 0.935 if (gy_col and gy_vals[0] is not None) else 0.992
-        bot_m = 0.19 if rotate_x_vertical else (0.14 if rotate_x_slanted else 0.085)
-        self.figure.subplots_adjust(left=left_m, right=right_m, top=top_m, bottom=bot_m, wspace=0.06, hspace=0.08)
+        top_m = 0.90 if (gx_col and gx_vals[0] is not None) else 0.975
+        right_m = 0.935 if (gy_col and gy_vals[0] is not None) else 0.99
+        fig_h_in = float(self.figure.get_figheight())
+        if x_categories:
+            lbl_need_in = max(0.55, (x_max_chars * 0.062) * math.sin(math.radians(x_angle_used)) + 0.42)
+            bot_m = max(0.085, min(0.32, lbl_need_in / max(3.5, fig_h_in)))
+        else:
+            bot_m = 0.09
+        hspace_m = 0.11 if n_rows_g > 1 else 0.08
+        wspace_m = 0.075 if n_cols_g > 1 else 0.06
+        self.figure.subplots_adjust(left=left_m, right=right_m, top=top_m, bottom=bot_m, wspace=wspace_m, hspace=hspace_m)
 
         # Hover tooltip annotation
         self._hover_annot = axes[0, 0].annotate(
@@ -2117,6 +2235,43 @@ class JMPGraphBuilderWindow(QMainWindow):
                 else:
                     hit_rows.update(row_ids)
                 break
+
+        # Pixel-space nearest-segment fallback within 10 px for effortless line picking
+        if not hit_rows and event.inaxes is not None and event.x is not None and event.y is not None:
+            px, py = float(event.x), float(event.y)
+            best_dist = 10.0
+            best_rows: list[int] | None = None
+            target_ax = event.inaxes
+            for art, row_ids, _lbl in reversed(self._artist_rows):
+                if getattr(art, "axes", None) is not target_ax:
+                    continue
+                if not hasattr(art, "get_xdata") or not hasattr(art, "get_ydata"):
+                    continue
+                try:
+                    xd = np.asarray(art.get_xdata(), dtype=float)
+                    yd = np.asarray(art.get_ydata(), dtype=float)
+                    finite = np.isfinite(xd) & np.isfinite(yd)
+                    if finite.sum() < 2:
+                        continue
+                    pts = target_ax.transData.transform(np.column_stack([xd[finite], yd[finite]]))
+                    p0 = pts[:-1]
+                    p1 = pts[1:]
+                    seg = p1 - p0
+                    seg_len2 = np.sum(seg * seg, axis=1)
+                    click_vec = np.array([px, py]) - p0
+                    t = np.where(seg_len2 > 1e-9, np.sum(click_vec * seg, axis=1) / np.maximum(seg_len2, 1e-9), 0.0)
+                    t = np.clip(t, 0.0, 1.0)
+                    proj = p0 + t[:, None] * seg
+                    dists = np.hypot(proj[:, 0] - px, proj[:, 1] - py)
+                    d_min = float(np.min(dists))
+                    if d_min <= best_dist:
+                        best_dist = d_min
+                        best_rows = row_ids
+                except Exception:
+                    continue
+            if best_rows:
+                hit_rows.update(best_rows)
+
         self._syncing_selection = True
         self._model.set_selected_rows(hit_rows)
         self._syncing_selection = False
@@ -2407,31 +2562,198 @@ class JMPGraphBuilderWindow(QMainWindow):
         super().closeEvent(event)
 
     def _export_chart(self, fmt: str) -> None:
+        tabulate_pixmap: QPixmap | None = None
+        is_offscreen = os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+        if fmt in ("pdf", "pptx") and not is_offscreen:
+            dlg = ExportModeDialog(self)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            if dlg.selected_mode() == "chart_and_tabulate":
+                tabulate_pixmap = self._capture_tabulate_for_export()
+                if tabulate_pixmap is None:
+                    return
         ext_map = {"png": "PNG (*.png)", "pdf": "PDF (*.pdf)", "pptx": "PowerPoint (*.pptx)", "xlsx": "Excel (*.xlsx)"}
         path_str, _ = QFileDialog.getSaveFileName(self, f"Export {fmt.upper()}", f"{self._model.name}_Graph.{fmt}", ext_map[fmt])
         if not path_str:
             return
-        self._save_to_path(Path(path_str), fmt)
+        self._save_to_path(Path(path_str), fmt, tabulate_pixmap=tabulate_pixmap)
 
-    def _save_to_path(self, p: Path, fmt: str) -> None:
+    def _capture_tabulate_for_export(self) -> QPixmap | None:
+        from jmp_tabulate import JMPTabulateWindow
+
+        tab_win = JMPTabulateWindow(self._model, parent=self)
+        tab_win.setWindowTitle(f"{self._model.name} - Tabulate (Build Table & Confirm Export)")
+        confirmed = {"ok": False}
+        loop = QEventLoop(self)
+
+        btn_confirm = QPushButton("Confirm & Export Report")
+        btn_confirm.setStyleSheet(
+            "QPushButton { background-color: #2563eb; color: #ffffff; font-weight: 700; "
+            "padding: 5px 12px; border-radius: 4px; }"
+            "QPushButton:hover { background-color: #1d4ed8; }"
+        )
+
+        def _on_confirm() -> None:
+            confirmed["ok"] = True
+            tab_win.close()
+
+        btn_confirm.clicked.connect(_on_confirm)
+        if hasattr(tab_win, "statusBar") and tab_win.statusBar() is not None:
+            tab_win.statusBar().addPermanentWidget(btn_confirm)
+
+        orig_close = tab_win.closeEvent
+
+        def _on_close(ev) -> None:
+            orig_close(ev)
+            if ev.isAccepted():
+                loop.quit()
+
+        tab_win.closeEvent = _on_close  # type: ignore[method-assign]
+        tab_win.show()
+        loop.exec()
+
+        if not confirmed["ok"]:
+            return None
+        render_fn = getattr(tab_win, "render_table_pixmap", None)
+        if callable(render_fn):
+            pm = render_fn()
+            if pm is not None and not pm.isNull():
+                return pm
+        if hasattr(tab_win, "table") and tab_win.table is not None:
+            return tab_win.table.grab()
+        return tab_win.grab()
+
+    def _save_to_path(self, p: Path, fmt: str, *, tabulate_pixmap: QPixmap | None = None) -> None:
         if fmt == "png":
-            self.figure.savefig(p, dpi=220, bbox_inches="tight", facecolor=self.figure.get_facecolor())
+            self.figure.savefig(p, dpi=300, bbox_inches="tight", pad_inches=0.18, facecolor=self.figure.get_facecolor())
         elif fmt == "pdf":
-            df = self._model.active_dataframe()
-            num_cols = self._model.numeric_columns()
-            summary = vendor_commonality_summary(df, num_cols[:8], self._zone_values.get("Group X") or "", self._zone_values.get("Overlay") or "") if num_cols else pd.DataFrame()
-            fail_df = self._model.fail_summary_df()
-            overall = {"Count": len(df), "Pass": len(df), "Fail": 0, "Yield %": 100.0, "Mean": np.nan, "Std Dev": np.nan, "Cpk": np.nan, "Ppk": np.nan}
-            export_pdf_report(p, {"Graph Builder": self.figure}, summary, overall, failures=fail_df, lang=self._lang)
+            export_streamlined_pdf(p, self.figure, tabulate_pixmap=tabulate_pixmap)
         elif fmt == "pptx":
-            df = self._model.active_dataframe()
-            num_cols = self._model.numeric_columns()
-            summary = vendor_commonality_summary(df, num_cols[:8], self._zone_values.get("Group X") or "", self._zone_values.get("Overlay") or "") if num_cols else pd.DataFrame()
-            fail_df = self._model.fail_summary_df()
-            overall = {"Count": len(df), "Pass": len(df), "Fail": 0, "Yield %": 100.0, "Mean": np.nan, "Std Dev": np.nan, "Cpk": np.nan, "Ppk": np.nan}
-            export_pptx_report(p, {"Graph Builder": self.figure}, summary, overall, failures=fail_df)
+            export_streamlined_pptx(p, self.figure, tabulate_pixmap=tabulate_pixmap)
         elif fmt == "xlsx":
+            export_fn = getattr(self._model, "export_dataframe", None)
+            export_df = export_fn() if callable(export_fn) else self._model.active_dataframe()
             with pd.ExcelWriter(p, engine="openpyxl") as writer:
-                self._model.active_dataframe().to_excel(writer, sheet_name="Data", index=False)
+                export_df.to_excel(writer, sheet_name="Data", index=False)
                 self._model.fail_summary_df().to_excel(writer, sheet_name="Fail_SN", index=False)
         self.statusBar().showMessage(f"Saved to {p}", 5000)
+
+
+class ExportModeDialog(QDialog):
+    """Modal dialog choosing between Chart Only and Chart + Tabulate export."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Export Report Mode")
+        self.setModal(True)
+        self.resize(320, 140)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
+
+        lbl = QLabel("Choose what to include in the exported report:")
+        lbl.setStyleSheet("font-weight: 700; color: #1f2328;")
+        lay.addWidget(lbl)
+
+        self.rb_chart_only = QRadioButton("Chart Only")
+        self.rb_chart_only.setChecked(True)
+        self.rb_chart_tabulate = QRadioButton("Chart + Tabulate")
+        lay.addWidget(self.rb_chart_only)
+        lay.addWidget(self.rb_chart_tabulate)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
+
+    def selected_mode(self) -> str:
+        return "chart_and_tabulate" if self.rb_chart_tabulate.isChecked() else "chart_only"
+
+
+def _qpixmap_to_png_bytes(pixmap: QPixmap) -> bytes:
+    buf = QBuffer()
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    pixmap.save(buf, "PNG")
+    data = bytes(buf.data())
+    buf.close()
+    return data
+
+
+def export_streamlined_pdf(
+    path: Path | str,
+    chart_fig: Figure,
+    tabulate_pixmap: QPixmap | None = None,
+) -> None:
+    """Export high-DPI Chart Only (or Chart + Tabulate) PDF without legacy summary pages."""
+    out_path = Path(path)
+    with PdfPages(str(out_path)) as pdf:
+        pdf.savefig(
+            chart_fig,
+            dpi=300,
+            bbox_inches="tight",
+            pad_inches=0.18,
+            facecolor=chart_fig.get_facecolor(),
+        )
+        if tabulate_pixmap is not None and not tabulate_pixmap.isNull():
+            png_bytes = _qpixmap_to_png_bytes(tabulate_pixmap)
+            img = mpimg.imread(io.BytesIO(png_bytes), format="png")
+            ih, iw = img.shape[:2]
+            fig_w = 11.0
+            fig_h = max(4.0, min(14.0, fig_w * (ih / max(1, iw))))
+            tab_fig = Figure(figsize=(fig_w, fig_h), dpi=300, facecolor="#ffffff")
+            ax = tab_fig.add_subplot(111)
+            ax.imshow(img)
+            ax.axis("off")
+            tab_fig.subplots_adjust(left=0.02, right=0.98, top=0.98, bottom=0.02)
+            pdf.savefig(tab_fig, dpi=300, bbox_inches="tight", pad_inches=0.18, facecolor="#ffffff")
+
+
+def export_streamlined_pptx(
+    path: Path | str,
+    chart_fig: Figure,
+    tabulate_pixmap: QPixmap | None = None,
+) -> None:
+    """Export high-DPI Chart Only (or Chart + Tabulate) PowerPoint without legacy summary slides."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    out_path = Path(path)
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    blank_layout = prs.slide_layouts[6]
+
+    def _add_image_slide(png_stream: io.BytesIO, img_w_px: int, img_h_px: int) -> None:
+        slide = prs.slides.add_slide(blank_layout)
+        max_w = Inches(12.833)
+        max_h = Inches(7.0)
+        aspect = img_w_px / max(1, img_h_px)
+        w = max_w
+        h = int(w / aspect)
+        if h > max_h:
+            h = max_h
+            w = int(h * aspect)
+        left = int((prs.slide_width - w) / 2)
+        top = int((prs.slide_height - h) / 2)
+        slide.shapes.add_picture(png_stream, left, top, width=w, height=h)
+
+    chart_buf = io.BytesIO()
+    chart_fig.savefig(
+        chart_buf,
+        format="png",
+        dpi=300,
+        bbox_inches="tight",
+        pad_inches=0.18,
+        facecolor=chart_fig.get_facecolor(),
+    )
+    chart_buf.seek(0)
+    chart_arr = mpimg.imread(io.BytesIO(chart_buf.getvalue()), format="png")
+    ch, cw = chart_arr.shape[:2]
+    _add_image_slide(chart_buf, cw, ch)
+
+    if tabulate_pixmap is not None and not tabulate_pixmap.isNull():
+        tab_bytes = _qpixmap_to_png_bytes(tabulate_pixmap)
+        _add_image_slide(io.BytesIO(tab_bytes), tabulate_pixmap.width(), tabulate_pixmap.height())
+
+    prs.save(str(out_path))

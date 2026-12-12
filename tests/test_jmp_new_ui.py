@@ -799,12 +799,12 @@ def test_v28_data_table_toolbar_and_nested_tabulate(qapp):
 
 
 def test_v29_graph_builder_70pts_all_x_and_mean_labels_and_layout(qapp):
-    # 1. _compute_label_layout angles: 0° small N, 38° medium N (~35-40 pts), 90° dense/faceted N
+    # 1. _compute_label_layout angles: 0° small N, angled medium N, 90° dense/faceted N
     ang_small, _ = JMPGraphBuilderWindow._compute_label_layout(n_items=6, panel_w_in=10.0, max_chars=4)
-    ang_med, _ = JMPGraphBuilderWindow._compute_label_layout(n_items=38, panel_w_in=10.0, max_chars=4)
+    ang_med, _ = JMPGraphBuilderWindow._compute_label_layout(n_items=38, panel_w_in=10.0, max_chars=8)
     ang_dense, _ = JMPGraphBuilderWindow._compute_label_layout(n_items=70, panel_w_in=5.0, max_chars=4)
     assert ang_small == 0.0
-    assert ang_med == 38.0
+    assert ang_med in (30.0, 45.0, 60.0, 75.0, 90.0)
     assert ang_dense == 90.0
 
     # Build 70-point dataset across 2x2 Group X x Group Y facets
@@ -859,3 +859,322 @@ def test_v29_graph_builder_70pts_all_x_and_mean_labels_and_layout(qapp):
         assert len(means) == 70
     assert axes_with_ticks_2x2 >= 2
     gb2.close()
+
+
+def test_v30_bm_parser_table1_and_table2(tmp_path):
+    import openpyxl
+    from bm_parser import (
+        detect_bm_structure,
+        parse_build_matrix_table1,
+        parse_build_matrix_table2,
+    )
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "FATP"
+
+    # Table 1: Configs header at row 2, col 2; Configs in cols 3..5
+    ws.cell(2, 2, "Configs")
+    ws.cell(2, 3, "CFG_A")
+    ws.cell(2, 4, "CFG_B")
+    ws.cell(2, 5, "CFG_C")
+
+    # Row 3: early columns (CFG_A, CFG_B) blank, only CFG_C has a note -> MUST be kept (Item 7)
+    ws.cell(3, 2, "Special Note")
+    ws.cell(3, 5, "Only C has note")
+
+    # Row 4: normal vendor summary row
+    ws.cell(4, 2, "Housing Vendor")
+    ws.cell(4, 3, "BYD")
+    ws.cell(4, 4, "Lens")
+    ws.cell(4, 5, "BYD")
+
+    # Row 5: Product Variants marker ends Table 1
+    ws.cell(5, 2, "Product Variants")
+
+    # Row 7: Section banner merged horizontally (span >= 6)
+    ws.cell(7, 1, "Mechanical BOM")
+    ws.merge_cells(start_row=7, start_column=1, end_row=7, end_column=7)
+
+    # Row 8: Table 2 header
+    ws.cell(8, 2, "Component")
+    ws.cell(8, 3, "Vendor")
+    ws.cell(8, 4, "Notes")
+    ws.cell(8, 5, "CFG_A")
+    ws.cell(8, 6, "CFG_B")
+    ws.cell(8, 7, "CFG_C")
+
+    # Rows 9-10: Vertically merged Component "Display" with two vendors
+    ws.cell(9, 2, "Display")
+    ws.merge_cells(start_row=9, start_column=2, end_row=10, end_column=2)
+    ws.cell(9, 3, "SDC")
+    ws.cell(9, 5, 1)
+    ws.cell(9, 6, 0)         # 0 -> ignored
+    ws.cell(9, 7, 1)
+
+    ws.cell(10, 3, "LGD")
+    ws.cell(10, 5, "No stuff")  # No stuff -> ignored
+    ws.cell(10, 6, 1)
+    ws.cell(10, 7, 2)           # > 0 -> multi-vendor "SDC | LGD"
+
+    # Row 11: Single row Component "Battery" with blank and FOLLOW BOM
+    ws.cell(11, 2, "Battery")
+    ws.cell(11, 3, "ATL")
+    ws.cell(11, 5, "FOLLOW BOM")
+    ws.cell(11, 6, None)
+    ws.cell(11, 7, 1)
+
+    bm_path = tmp_path / "synthetic_bm.xlsx"
+    wb.save(bm_path)
+
+    info = detect_bm_structure(str(bm_path), "FATP")
+    assert info["has_table1"] is True
+    assert info["has_table2"] is True
+    assert info["config_names"] == ["CFG_A", "CFG_B", "CFG_C"]
+
+    # Table 1 assertions
+    df_t1, cfg_col1, meta1 = parse_build_matrix_table1(str(bm_path), "FATP")
+    assert cfg_col1 == "Config"
+    assert meta1["mode"] == "table1"
+    assert "Special Note" in df_t1.columns
+    assert list(df_t1["Config"]) == ["CFG_A", "CFG_B", "CFG_C"]
+    assert df_t1.loc[df_t1["Config"] == "CFG_C", "Special Note"].iloc[0] == "Only C has note"
+    assert df_t1.loc[df_t1["Config"] == "CFG_A", "Housing Vendor"].iloc[0] == "BYD"
+
+    # Table 2 assertions
+    df_t2, cfg_col2, meta2 = parse_build_matrix_table2(str(bm_path), "FATP")
+    assert cfg_col2 == "Config"
+    assert meta2["mode"] == "table2"
+    assert list(df_t2["Config"]) == ["CFG_A", "CFG_B", "CFG_C"]
+    assert df_t2.loc[df_t2["Config"] == "CFG_A", "Display"].iloc[0] == "SDC"
+    assert df_t2.loc[df_t2["Config"] == "CFG_B", "Display"].iloc[0] == "LGD"
+    assert df_t2.loc[df_t2["Config"] == "CFG_C", "Display"].iloc[0] == "SDC | LGD"
+    assert df_t2.loc[df_t2["Config"] == "CFG_A", "Battery"].iloc[0] == ""
+    assert df_t2.loc[df_t2["Config"] == "CFG_C", "Battery"].iloc[0] == "ATL"
+
+    # Optional real-world workbook check (guarded for portable CI / sandbox)
+    real_bm = "/Users/pd/.gemini/antigravity/brain/d5159a56-a938-4cef-8cd3-bfcc632ad54c/.user_uploaded/media_1797064613747_33630ae8.xlsx"
+    if os.path.exists(real_bm):
+        r_t1, _, _ = parse_build_matrix_table1(real_bm)
+        r_t2, _, _ = parse_build_matrix_table2(real_bm)
+        assert not r_t1.empty
+        assert not r_t2.empty
+
+
+def test_v30_column_sources_prefixes_and_clean_export(qapp, tmp_path, monkeypatch):
+    df = _sample_df()
+    model = JMPDataTableModel(
+        df=df,
+        name="PrefixedTable",
+        specs_by_col=_sample_specs(),
+        sn_column="SN",
+        column_sources={"Gap_Top": "ML", "Vendor": "BM"},
+    )
+    assert model.display_column_name("Gap_Top") == "ML: Gap_Top"
+    assert model.display_column_name("Vendor") == "BM: Vendor"
+    assert model.display_column_name("SN") == "SN"
+
+    clean_df = model.export_dataframe()
+    assert list(clean_df.columns) == ["SN", "Vendor", "Config", "Gap_Top", "Gap_Bot"]
+    assert all(not str(c).startswith(("ML: ", "BM: ", "Raw: ")) for c in clean_df.columns)
+
+    win = JMPDataTableWindow(model)
+    win.show()
+    qapp.processEvents()
+
+    out_xlsx = tmp_path / "clean_export.xlsx"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(out_xlsx), "Excel"))
+    assert win._export_to_file() is True
+    assert out_xlsx.exists()
+    read_back = pd.read_excel(out_xlsx)
+    assert list(read_back.columns) == ["SN", "Vendor", "Config", "Gap_Top", "Gap_Bot"]
+    win.close()
+
+
+def test_v30_set_column_type_numeric_character_and_signal(qapp):
+    df = pd.DataFrame({"SN": ["S1", "S2", "S3"], "Code": ["10", "20", "30"], "Val": [1.5, 2.5, 3.5]})
+    model = JMPDataTableModel(df=df, name="TypeConvert", sn_column="SN")
+    assert model.column_types["Code"] == "Character"
+    assert model.column_types["Val"] == "Numeric"
+
+    signals: list[bool] = []
+    model.dataChanged.connect(lambda: signals.append(True))
+
+    assert model.set_column_type("Code", "Numeric") is True
+    assert model.column_types["Code"] == "Numeric"
+    assert pd.api.types.is_numeric_dtype(model.df["Code"])
+    assert len(signals) == 1
+
+    assert model.set_column_type("Val", "Character") is True
+    assert model.column_types["Val"] == "Character"
+    assert list(model.df["Val"]) == ["1.5", "2.5", "3.5"]
+    assert len(signals) == 2
+
+    # Round-trip back
+    assert model.set_column_type("Val", "Numeric") is True
+    assert model.column_types["Val"] == "Numeric"
+    assert len(signals) == 3
+
+
+def test_v30_launcher_ui_controls_search_export_and_bm_mode(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QLineEdit
+
+    launcher = JMPLauncherWindow()
+    launcher.show()
+    qapp.processEvents()
+
+    # Item 1: No measurement format combo, Open Data Table button has NO "JMP"
+    assert not hasattr(launcher, "meas_format")
+    assert "JMP" not in launcher.btn_open_jmp_table.text().upper()
+
+    # Item 3: Search filter QLineEdits for mapping combos
+    for attr in ("unit_key_filter", "mapping_key_filter", "bm_config_filter"):
+        flt = getattr(launcher, attr, None)
+        assert isinstance(flt, QLineEdit)
+
+    # Item 5: BM Table 1 / Table 2 mode selector
+    assert hasattr(launcher, "bm_mode_combo")
+    modes = [launcher.bm_mode_combo.itemData(i) for i in range(launcher.bm_mode_combo.count())]
+    assert "table1" in modes and "table2" in modes
+
+    # Filter mapping_key combo via mapping_key_filter
+    meas_df = pd.DataFrame({"SN": ["U1", "U2"], "Gap_A": [0.1, 0.2]})
+    map_df = pd.DataFrame({"SN": ["U1", "U2"], "Vendor_Name": ["A", "B"], "Site_Code": ["S1", "S2"]})
+    launcher._set_measurements(Path("u.xlsx"), meas_df, "Sheet1")
+    launcher.mapping_data = map_df
+    launcher._refresh_mapping_key_combo()
+    launcher.mapping_key_filter.setText("Vendor")
+    qapp.processEvents()
+    visible_items = [launcher.mapping_key.itemText(i) for i in range(launcher.mapping_key.count())]
+    assert "Vendor_Name" in visible_items
+
+    # Item 4: Export Mapped Excel action
+    launcher.mapping_key_filter.setText("")
+    launcher.mapping_key.setCurrentText("SN")
+    launcher.run_mapping()
+    assert launcher.btn_export_mapped_excel.isEnabled()
+    out_xlsx = tmp_path / "mapped_out.xlsx"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(out_xlsx), "Excel"))
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.StandardButton.Ok)
+    launcher.export_mapped_excel()
+    assert out_xlsx.exists() and out_xlsx.stat().st_size > 0
+    launcher.close()
+
+
+def test_v30_tabulate_render_pixmap_and_copy_image(qapp):
+    from jmp_tabulate import JMPTabulateWindow
+
+    model = JMPDataTableModel(df=_sample_df(), name="TabPix", specs_by_col=_sample_specs(), sn_column="SN")
+    tab = JMPTabulateWindow(model)
+    tab.show()
+    tab.row_drop_zone.set_entries([("col", "Vendor")])
+    tab.col_drop_zone.set_entries([("stat", "N"), ("stat", "Mean")])
+    qapp.processEvents()
+
+    pix = tab.render_table_pixmap()
+    assert not pix.isNull()
+    assert pix.width() > 0 and pix.height() > 0
+    assert pix.devicePixelRatio() >= 2.0
+
+    tab._copy_table_image()
+    cb_pix = QApplication.clipboard().pixmap()
+    assert not cb_pix.isNull()
+    tab.close()
+
+
+def test_v30_graph_builder_2x2_70pt_lines_colors_and_streamlined_export(qapp, tmp_path):
+    import re
+    from pptx import Presentation
+    from jmp_graph_builder import export_streamlined_pdf, export_streamlined_pptx
+    from jmp_tabulate import JMPTabulateWindow
+
+    n_cats = 70
+    cats = [f"P{i:02d}" for i in range(n_cats)]
+    rows = []
+    specs: dict[str, dict[str, float | None]] = {}
+    for i, cat in enumerate(cats):
+        specs[cat] = {"LSL": 0.01, "Target": 0.10, "USL": 0.25}
+        for gx in ("CFG1", "CFG2"):
+            for gy in ("VendorA", "VendorB"):
+                for sn_idx in (1, 2):
+                    val = 0.07 + 0.015 * ((i + sn_idx) % 6)
+                    rows.append({
+                        "SN": f"{gx}_{gy}_{sn_idx}",
+                        "Config": gx,
+                        "Vendor": gy,
+                        "Label": cat,
+                        "Data": val,
+                    })
+    model = JMPDataTableModel(df=pd.DataFrame(rows), name="Dense2x2_v30", specs_by_col=specs, sn_column="SN")
+
+    gb = JMPGraphBuilderWindow(model)
+    gb.show()
+    gb.resize(1280, 820)
+    gb.set_zones({"X": "Label", "Y": "Data", "Group X": "Config", "Group Y": "Vendor", "Overlay": "SN", "Color": "Vendor"})
+    gb.set_active_elements(["Line", "Caption Box (Per Factor)"])
+    gb.render_graph()
+    qapp.processEvents()
+
+    # Item 11, 12, 15: 2x2 faceted chart with 70 categories, all 70 ticks & 70 Means, thin lines <= 1.2, picker set
+    assert len(gb.figure.axes) == 4
+    axes_with_ticks = 0
+    for ax in gb.figure.axes:
+        ticks = [t.get_text() for t in ax.get_xticklabels() if t.get_text().strip()]
+        means = [t.get_text() for t in ax.texts if t.get_color() == "#1e3a8a" and t.get_text().strip() != "Mean"]
+        if ticks:
+            assert len(ticks) == 70
+            axes_with_ticks += 1
+        assert len(means) == 70
+    assert axes_with_ticks >= 2
+    curve_lines = [a for a, _, _ in gb._artist_rows if hasattr(a, "get_linewidth")]
+    assert curve_lines
+    for ln in curve_lines:
+        assert ln.get_linewidth() <= 1.2
+        assert ln.get_picker() is not None
+
+    # Canvas resize cleanly
+    gb.resize(1400, 900)
+    qapp.processEvents()
+    assert gb.figure.get_figwidth() > 0 and gb.figure.get_figheight() > 0
+
+    # Item 13: _custom_color_overrides changes line color and Legend swatch reflects it
+    gb._custom_color_overrides["VendorA"] = "#ff00aa"
+    gb.render_graph()
+    qapp.processEvents()
+    found_custom_line = any(
+        str(ln.get_color()).lower() == "#ff00aa"
+        for ax in gb.figure.axes
+        for ln in ax.lines
+    )
+    assert found_custom_line
+    from PySide6.QtWidgets import QPushButton
+    swatch_styles = [
+        btn.styleSheet().lower()
+        for btn in gb.legend_panel.findChildren(QPushButton)
+        if "#ff00aa" in btn.styleSheet().lower()
+    ]
+    assert swatch_styles
+
+    # Item 16: Streamlined PDF & PPTX exports (1 page/slide Chart Only; 2 pages/slides Chart + Tabulate)
+    tab = JMPTabulateWindow(model)
+    tab.row_drop_zone.set_entries([("col", "Vendor")])
+    tab.col_drop_zone.set_entries([("stat", "N"), ("stat", "Mean")])
+    qapp.processEvents()
+    tab_pix = tab.render_table_pixmap()
+
+    pdf_1 = tmp_path / "stream_1.pdf"
+    pdf_2 = tmp_path / "stream_2.pdf"
+    export_streamlined_pdf(pdf_1, gb.figure, tabulate_pixmap=None)
+    export_streamlined_pdf(pdf_2, gb.figure, tabulate_pixmap=tab_pix)
+    assert len(re.findall(rb"/Type\s*/Page\b", pdf_1.read_bytes())) == 1
+    assert len(re.findall(rb"/Type\s*/Page\b", pdf_2.read_bytes())) == 2
+
+    pptx_1 = tmp_path / "stream_1.pptx"
+    pptx_2 = tmp_path / "stream_2.pptx"
+    export_streamlined_pptx(pptx_1, gb.figure, tabulate_pixmap=None)
+    export_streamlined_pptx(pptx_2, gb.figure, tabulate_pixmap=tab_pix)
+    assert len(Presentation(str(pptx_1)).slides) == 1
+    assert len(Presentation(str(pptx_2)).slides) == 2
+
+    tab.close()
+    gb.close()

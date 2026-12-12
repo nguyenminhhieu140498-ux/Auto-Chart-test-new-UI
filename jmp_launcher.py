@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -32,6 +33,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from bm_parser import (
+    detect_bm_structure,
+    get_bm_sheet_names,
+    parse_build_matrix_table1,
+    parse_build_matrix_table2,
+)
 from cosmetic_charts import (
     auto_map_units,
     detect_best_mapping_key,
@@ -39,9 +46,7 @@ from cosmetic_charts import (
     detect_key_column,
     map_build_matrix,
     numeric_columns,
-    read_build_matrix_sheet,
     read_insight_raw_sheet,
-    read_measurement_sheet,
 )
 from deduplication_fix import deduplicate_units
 from flatness_heatmap import FlatnessHeatmapWindow
@@ -91,7 +96,10 @@ class JMPLauncherWindow(QMainWindow):
         self.sheet_name: str = ""
         self.measurement_data: pd.DataFrame | None = None
         self.mapping_data: pd.DataFrame | None = None
+        self.bm_path: Path | None = None
         self.bm_data: pd.DataFrame | None = None
+        self._bm_config_col: str = ""
+        self._bm_structure: dict | None = None
         self.data: pd.DataFrame | None = None
         self.mapping_info: dict | None = None
         self._mapping_added_cols: set[str] = set()
@@ -262,13 +270,13 @@ class JMPLauncherWindow(QMainWindow):
         hdr_row.addWidget(self.help_data)
         map_form.addRow(hdr_row)
 
-        self.lbl_unit_key = QLabel()
-        self.unit_key = QComboBox()
-        map_form.addRow(self.lbl_unit_key, self.unit_key)
+        self.lbl_unit_key = QLabel("Measurement File — SN Column")
+        unit_wrap, self.unit_key_filter, self.unit_key = self._make_filterable_combo("Filter measurement columns...")
+        map_form.addRow(self.lbl_unit_key, unit_wrap)
 
-        self.lbl_mapping_key = QLabel()
-        self.mapping_key = QComboBox()
-        map_form.addRow(self.lbl_mapping_key, self.mapping_key)
+        self.lbl_mapping_key = QLabel("Mapping List — SN Column")
+        map_wrap, self.mapping_key_filter, self.mapping_key = self._make_filterable_combo("Filter mapping columns...")
+        map_form.addRow(self.lbl_mapping_key, map_wrap)
 
         fuzzy_row = QHBoxLayout()
         self.fuzzy_enabled = QCheckBox()
@@ -301,9 +309,27 @@ class JMPLauncherWindow(QMainWindow):
         sep.setFrameShape(QFrame.Shape.HLine)
         map_form.addRow(sep)
 
-        self.lbl_bm_config = QLabel()
-        self.bm_config_key = QComboBox()
-        map_form.addRow(self.lbl_bm_config, self.bm_config_key)
+        self.lbl_bm_sheet = QLabel("Build Matrix — Sheet")
+        self.bm_sheet_combo = QComboBox()
+        self.bm_sheet_combo.currentIndexChanged.connect(self._reload_build_matrix_from_selection)
+        map_form.addRow(self.lbl_bm_sheet, self.bm_sheet_combo)
+
+        self.lbl_bm_mode = QLabel("Build Matrix — Mode")
+        self.bm_mode_combo = QComboBox()
+        self.bm_mode_combo.addItem("Table 1 — Summary / Notes", "table1")
+        self.bm_mode_combo.addItem("Table 2 — Detailed BOM (Component → Vendor)", "table2")
+        self.bm_mode_combo.setCurrentIndex(1)
+        self.bm_mode_combo.currentIndexChanged.connect(self._reload_build_matrix_from_selection)
+        map_form.addRow(self.lbl_bm_mode, self.bm_mode_combo)
+
+        self.lbl_bm_structure = QLabel("")
+        self.lbl_bm_structure.setObjectName("subtleHint")
+        self.lbl_bm_structure.setWordWrap(True)
+        map_form.addRow("", self.lbl_bm_structure)
+
+        self.lbl_bm_config = QLabel("Mapped Data — Config Column")
+        bm_cfg_wrap, self.bm_config_filter, self.bm_config_key = self._make_filterable_combo("Filter config columns...")
+        map_form.addRow(self.lbl_bm_config, bm_cfg_wrap)
 
         self.btn_bridge_bm = QPushButton()
         self.btn_bridge_bm.setObjectName("accentSecondary")
@@ -313,24 +339,30 @@ class JMPLauncherWindow(QMainWindow):
         left_layout.addWidget(self.grp_mapping)
 
         # Primary CTA Card
-        cta_card = QGroupBox("Launch JMP Workspace")
+        cta_card = QGroupBox("Launch Workspace")
         cta_layout = QVBoxLayout(cta_card)
         cta_layout.setContentsMargins(14, 16, 14, 14)
         cta_layout.setSpacing(8)
 
         self.lbl_cta_hint = QLabel(
-            "Open your mapped dataset in the JMP-style Data Table to inspect columns, "
+            "Open your mapped dataset in the Data Table to inspect columns, "
             "stack measurement points, filter rows, and launch Drag & Drop Graph Builder."
         )
         self.lbl_cta_hint.setWordWrap(True)
         self.lbl_cta_hint.setObjectName("subtleHint")
         cta_layout.addWidget(self.lbl_cta_hint)
 
-        self.btn_open_jmp_table = QPushButton("Open Data Table (JMP)")
+        self.btn_open_jmp_table = QPushButton("Open Data Table")
         self.btn_open_jmp_table.setObjectName("accentPrimary")
         self.btn_open_jmp_table.setMinimumHeight(46)
         self.btn_open_jmp_table.clicked.connect(self.open_data_table)
         cta_layout.addWidget(self.btn_open_jmp_table)
+
+        self.btn_export_mapped_excel = QPushButton("Export Mapped Excel (.xlsx)")
+        self.btn_export_mapped_excel.setObjectName("accentSecondary")
+        self.btn_export_mapped_excel.setEnabled(False)
+        self.btn_export_mapped_excel.clicked.connect(self.export_mapped_excel)
+        cta_layout.addWidget(self.btn_export_mapped_excel)
 
         left_layout.addWidget(cta_card)
         left_layout.addStretch(1)
@@ -418,8 +450,8 @@ class JMPLauncherWindow(QMainWindow):
             self.bm_label.setText(self._t("bm_optional"))
 
         self.grp_mapping.setTitle(self._t("sec_data_mapping"))
-        self.lbl_unit_key.setText(self._t("unit_key_data"))
-        self.lbl_mapping_key.setText(self._t("unit_key_mapping"))
+        self.lbl_unit_key.setText("Measurement File — SN Column")
+        self.lbl_mapping_key.setText("Mapping List — SN Column")
         self.fuzzy_enabled.setText(self._t("fuzzy_enable"))
         self.lbl_dup_mode.setText(self._t("duplicate_mode"))
 
@@ -435,7 +467,9 @@ class JMPLauncherWindow(QMainWindow):
         self.duplicate_mode.blockSignals(False)
 
         self.auto_map_btn.setText(self._t("auto_map_btn"))
-        self.lbl_bm_config.setText(self._t("bm_config_key"))
+        self.lbl_bm_sheet.setText("Build Matrix — Sheet")
+        self.lbl_bm_mode.setText("Build Matrix — Mode")
+        self.lbl_bm_config.setText("Mapped Data — Config Column")
         self.btn_bridge_bm.setText(self._t("bm_bridge_btn"))
         self.version.setText(
             self._t("version_footer", app_name=APP_NAME, version=APP_VERSION_TAG, author=APP_AUTHOR)
@@ -506,7 +540,7 @@ class JMPLauncherWindow(QMainWindow):
     def open_guided_tour(self) -> None:
         steps = [
             (self._t("sec_data_mapping"), self._t("help_sec_data")),
-            ("Open Data Table (JMP)", "Click 'Open Data Table (JMP)' to inspect your dataset, stack measurement columns, and launch Drag & Drop Graph Builder."),
+            ("Open Data Table", "Click 'Open Data Table' to inspect your dataset, stack measurement columns, and launch Drag & Drop Graph Builder."),
             ("Top Sub vs FATP & Flatness", "Use the top bar buttons to launch Top Sub vs FATP comparison or 2D/3D Flatness Heatmap."),
         ]
         GuidedTourDialog(steps, title=self._t("btn_guide"), parent=self).exec()
@@ -517,16 +551,6 @@ class JMPLauncherWindow(QMainWindow):
             path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_meas"), "", "Excel (*.xlsx *.xlsm)")
             if not path:
                 return
-            template, ok = QInputDialog.getItem(
-                self,
-                self._t("dlg_select_template"),
-                self._t("dlg_template_prompt"),
-                ["Fleet Data - PE Format", "Fleet Data - Insight Raw"],
-                0,
-                False,
-            )
-            if not ok:
-                return
             sheets = pd.ExcelFile(path).sheet_names
             dialog = MultiSheetDialog(sheets, self._lang, self)
             if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -535,19 +559,17 @@ class JMPLauncherWindow(QMainWindow):
             if not chosen:
                 return
 
-            header_row = None
-            if template == "Fleet Data - Insight Raw":
-                preview_rows, suggested = preview_insight_raw_rows(path, chosen[0], max_rows=50, max_cols=30)
-                hdr_dialog = InsightHeaderDialog(
-                    preview_rows,
-                    suggested,
-                    self._lang,
-                    self,
-                    load_more_cb=lambda n: preview_insight_raw_rows(path, chosen[0], max_rows=n, max_cols=30)[0],
-                )
-                if hdr_dialog.exec() != QDialog.DialogCode.Accepted:
-                    return
-                header_row = hdr_dialog.header_row()
+            preview_rows, suggested = preview_insight_raw_rows(path, chosen[0], max_rows=50, max_cols=30)
+            hdr_dialog = InsightHeaderDialog(
+                preview_rows,
+                suggested,
+                self._lang,
+                self,
+                load_more_cb=lambda n: preview_insight_raw_rows(path, chosen[0], max_rows=n, max_cols=30)[0],
+            )
+            if hdr_dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            header_row = hdr_dialog.header_row()
 
             if len(chosen) > 1 and QMessageBox.question(
                 self,
@@ -558,16 +580,12 @@ class JMPLauncherWindow(QMainWindow):
                 return
 
             for sheet in chosen:
-                if template == "Fleet Data - PE Format":
-                    frame, limits, skipped = read_measurement_sheet(path, sheet, return_limits=True)
-                else:
-                    frame, limits = read_insight_raw_sheet(path, sheet, header_row, return_limits=True)
-                    skipped = 0
+                frame, limits = read_insight_raw_sheet(path, sheet, header_row, return_limits=True)
                 if len(chosen) == 1:
-                    self._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=skipped)
+                    self._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=0)
                 else:
                     child = JMPLauncherWindow(language=self._lang)
-                    child._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=skipped)
+                    child._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=0)
                     child.show()
                     self._child_windows.append(child)
         except Exception as exc:
@@ -614,18 +632,43 @@ class JMPLauncherWindow(QMainWindow):
 
     def open_build_matrix(self) -> None:
         try:
-            path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_bm"), "", "Excel (*.xlsx *.xlsm)")
+            path, _ = QFileDialog.getOpenFileName(
+                self, self._t("dlg_open_bm"), "", "Excel / CSV (*.xlsx *.xlsm *.csv *.tsv)"
+            )
             if not path:
                 return
-            sheets = pd.ExcelFile(path).sheet_names
-            default_idx = next((i for i, s in enumerate(sheets) if s.strip().casefold() == "fatp"), 0)
-            sheet = sheets[0]
-            if len(sheets) > 1:
-                sheet, ok = QInputDialog.getItem(self, self._t("dlg_open_bm"), "Sheet:", sheets, default_idx, False)
-                if not ok:
-                    return
-            self.bm_data = read_build_matrix_sheet(path, sheet)
-            self.bm_label.setText(f"{Path(path).name} — {sheet} ({len(self.bm_data)})")
+            self.bm_path = Path(path)
+            sheets = get_bm_sheet_names(path)
+            self.bm_sheet_combo.blockSignals(True)
+            self.bm_sheet_combo.clear()
+            if sheets:
+                self.bm_sheet_combo.addItems(sheets)
+                default_idx = next((i for i, s in enumerate(sheets) if s.strip().casefold() == "fatp"), 0)
+                self.bm_sheet_combo.setCurrentIndex(default_idx)
+            self.bm_sheet_combo.blockSignals(False)
+            self._reload_build_matrix_from_selection()
+        except Exception as exc:
+            self._error(str(exc))
+
+    def _reload_build_matrix_from_selection(self) -> None:
+        if self.bm_path is None:
+            return
+        try:
+            path_str = str(self.bm_path)
+            sheet = self.bm_sheet_combo.currentText() or None
+            mode = str(self.bm_mode_combo.currentData() or "table2")
+            struct = detect_bm_structure(path_str, sheet)
+            self._bm_structure = struct
+            if mode == "table1":
+                df_bm, cfg_col, meta = parse_build_matrix_table1(path_str, sheet)
+            else:
+                df_bm, cfg_col, meta = parse_build_matrix_table2(path_str, sheet)
+
+            self.bm_data = df_bm
+            self._bm_config_col = cfg_col
+            sheet_disp = struct.get("sheet_name") or (sheet or "Sheet1")
+            self.bm_label.setText(f"{self.bm_path.name} — {sheet_disp} ({len(df_bm)})")
+            self.lbl_bm_structure.setText(struct.get("summary", ""))
             self._refresh_bm_config_combo()
             self._progress(
                 100,
@@ -636,8 +679,40 @@ class JMPLauncherWindow(QMainWindow):
             self._error(str(exc))
 
     # ── Combo Refresh & Mapping ─────────────────────────────────────────────
+    def _make_filterable_combo(self, placeholder: str = "Filter...") -> tuple[QWidget, QLineEdit, QComboBox]:
+        wrap = QWidget()
+        v = QVBoxLayout(wrap)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(3)
+        flt = QLineEdit()
+        flt.setPlaceholderText(placeholder)
+        flt.setClearButtonEnabled(True)
+        combo = QComboBox()
+        combo.setProperty("_all_items", [])
+        flt.textChanged.connect(lambda text, cb=combo: self._apply_combo_filter(cb, text))
+        v.addWidget(flt)
+        v.addWidget(combo)
+        return wrap, flt, combo
+
+    @staticmethod
+    def _apply_combo_filter(combo: QComboBox, filter_text: str) -> None:
+        all_items: list[str] = list(combo.property("_all_items") or [])
+        cur = combo.currentText()
+        needle = filter_text.strip().casefold()
+        filtered = [item for item in all_items if needle in item.casefold()] if needle else all_items
+        if cur and cur in all_items and cur not in filtered:
+            filtered = [cur] + filtered
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem("")
+        combo.addItems(filtered)
+        if cur and cur in filtered:
+            combo.setCurrentText(cur)
+        combo.blockSignals(False)
+
     @staticmethod
     def _combo(combo: QComboBox, names: list[str], selected: str = "") -> None:
+        combo.setProperty("_all_items", list(names))
         combo.blockSignals(True)
         combo.clear()
         combo.addItem("")
@@ -674,6 +749,8 @@ class JMPLauncherWindow(QMainWindow):
         self._update_preview()
 
     def _update_preview(self) -> None:
+        has_data = self.data is not None
+        self.btn_export_mapped_excel.setEnabled(has_data)
         if self.data is None:
             self.lbl_stat_rows.setText("Rows: —")
             self.lbl_stat_cols.setText("Columns: —")
@@ -752,7 +829,12 @@ class JMPLauncherWindow(QMainWindow):
             return
         try:
             cfg_col = self.bm_config_key.currentText() or detect_config_column(self.data)
-            self.data, bm_info = map_build_matrix(self.data, self.bm_data, data_config_col=cfg_col)
+            self.data, bm_info = map_build_matrix(
+                self.data,
+                self.bm_data,
+                data_config_col=cfg_col,
+                bm_config_col=self._bm_config_col or None,
+            )
             self._bm_added_cols |= set(bm_info.get("bm_columns", []))
             self._refresh_controls()
             self._progress(
@@ -799,6 +881,17 @@ class JMPLauncherWindow(QMainWindow):
                 fail_mask = None
             df_out = deduplicate_units(df_out, sn_col, dup_mode, fail_mask)
 
+        raw_cols = set(self.measurement_data.columns) if self.measurement_data is not None else set()
+        column_sources: dict[str, str] = {}
+        for c in df_out.columns:
+            cs = str(c)
+            if cs in self._bm_added_cols:
+                column_sources[cs] = "BM"
+            elif cs in self._mapping_added_cols:
+                column_sources[cs] = "ML"
+            elif cs in raw_cols:
+                column_sources[cs] = "Raw"
+
         table_name = self.sheet_name or (self.workbook_path.stem if self.workbook_path else "Data Table")
         source_info = f"{self.workbook_path.name} — {self.sheet_name}" if self.workbook_path else ""
         return JMPDataTableModel(
@@ -807,6 +900,7 @@ class JMPLauncherWindow(QMainWindow):
             source_info=source_info,
             specs_by_col=specs_by_col,
             sn_column=sn_col,
+            column_sources=column_sources,
         )
 
     def open_data_table(self) -> None:
@@ -821,7 +915,25 @@ class JMPLauncherWindow(QMainWindow):
             win = JMPDataTableWindow(model, lang=self._lang)
             win.show()
             self._child_windows.append(win)
-            self._progress(100, f"Opened JMP Data Table: {model.name} ({len(model.df):,} rows)", level="ok")
+            self._progress(100, f"Opened Data Table: {model.name} ({len(model.df):,} rows)", level="ok")
+        except Exception as exc:
+            self._error(str(exc))
+
+    def export_mapped_excel(self) -> None:
+        if self.data is None:
+            self._error(self._t("err_load_meas_first"))
+            return
+        try:
+            default_stem = self.workbook_path.stem if self.workbook_path else "mapped_data"
+            default_name = f"{default_stem}_mapped.xlsx"
+            out_path, _ = QFileDialog.getSaveFileName(self, "Export Mapped Excel", default_name, "Excel (*.xlsx)")
+            if not out_path:
+                return
+            if not out_path.lower().endswith(".xlsx"):
+                out_path += ".xlsx"
+            df_export = self.build_jmp_model().export_dataframe()
+            df_export.to_excel(out_path, index=False)
+            self._progress(100, f"Exported mapped Excel ({len(df_export):,} rows) to {Path(out_path).name}", level="ok")
         except Exception as exc:
             self._error(str(exc))
 
@@ -830,7 +942,10 @@ class JMPLauncherWindow(QMainWindow):
         self.sheet_name = ""
         self.measurement_data = None
         self.mapping_data = None
+        self.bm_path = None
         self.bm_data = None
+        self._bm_config_col = ""
+        self._bm_structure = None
         self.data = None
         self.mapping_info = None
         self._mapping_added_cols = set()
@@ -839,7 +954,12 @@ class JMPLauncherWindow(QMainWindow):
         self.data_label.setText(self._t("meas_not_loaded"))
         self.mapping_label.setText(self._t("mapping_optional"))
         self.bm_label.setText(self._t("bm_optional"))
+        self.lbl_bm_structure.setText("")
+        self.bm_sheet_combo.clear()
+        for flt in (self.unit_key_filter, self.mapping_key_filter, self.bm_config_filter):
+            flt.clear()
         for cb in (self.unit_key, self.mapping_key, self.bm_config_key):
+            cb.setProperty("_all_items", [])
             cb.clear()
         self._update_preview()
         self._progress(0, self._t("status_reset"), level="info")

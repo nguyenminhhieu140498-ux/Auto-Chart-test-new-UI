@@ -868,9 +868,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "vi": "Các điểm Fail",
     },
     "jmp_toggle": {
-        "en": "Chart Style & Caption (JMP)",
-        "zh": "图表样式与统计框 (JMP)",
-        "vi": "Tùy chỉnh biểu đồ (JMP)",
+        "en": "Chart Style & Caption",
+        "zh": "图表样式与统计框",
+        "vi": "Tùy chỉnh biểu đồ",
     },
     "jmp_ymin": {
         "en": "Y Min:",
@@ -933,14 +933,34 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "vi": "Đang chọn Unit: {sn}",
     },
     "jmp_toggle_hide": {
-        "en": "▾ Chart Controls (JMP)",
-        "zh": "▾ 图表控制面板 (JMP)",
-        "vi": "▾ Thanh tinh chỉnh biểu đồ (JMP)",
+        "en": "▾ Chart Controls",
+        "zh": "▾ 图表控制面板",
+        "vi": "▾ Thanh tinh chỉnh biểu đồ",
     },
     "jmp_toggle_show": {
-        "en": "▸ Chart Controls (JMP) — Click to expand",
-        "zh": "▸ 图表控制面板 (JMP) — 点击展开",
-        "vi": "▸ Thanh tinh chỉnh biểu đồ (JMP) — Bấm để mở rộng",
+        "en": "▸ Chart Controls — Click to expand",
+        "zh": "▸ 图表控制面板 — 点击展开",
+        "vi": "▸ Thanh tinh chỉnh biểu đồ — Bấm để mở rộng",
+    },
+    "btn_chart_options": {
+        "en": "⚙ Chart Options",
+        "zh": "⚙ 图表选项",
+        "vi": "⚙ Tùy chỉnh biểu đồ",
+    },
+    "chart_options_title": {
+        "en": "Chart Options",
+        "zh": "图表选项",
+        "vi": "Tùy chỉnh biểu đồ",
+    },
+    "opt_mean_decimals": {
+        "en": "Mean Decimals:",
+        "zh": "均值小数位:",
+        "vi": "Số thập phân Mean:",
+    },
+    "btn_close": {
+        "en": "Close",
+        "zh": "关闭",
+        "vi": "Đóng",
     },
     "jmp_per_factor": {
         "en": "Per Factor",

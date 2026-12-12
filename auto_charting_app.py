@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from chart_viewer import ChartPreviewView, JMPChartControlsBar, figure_to_pixmap
+from chart_viewer import ChartOptionsDialog, ChartPreviewView, UnitHighlightCard, figure_to_pixmap
 from cosmetic_charts import (
     CHART_TYPES,
     SPEC_COLUMNS,
@@ -213,6 +213,11 @@ class AutoChartingWindow(QMainWindow):
         self.btn_theme = QPushButton()
         self.btn_theme.clicked.connect(self.toggle_theme)
         h_layout.addWidget(self.btn_theme)
+
+        self.btn_reset = QPushButton()
+        self.btn_reset.setObjectName("dangerSubtle")
+        self.btn_reset.clicked.connect(self.start_over)
+        h_layout.addWidget(self.btn_reset)
 
         self.btn_guide = QPushButton()
         self.btn_guide.clicked.connect(self.open_guided_tour)
@@ -596,11 +601,6 @@ class AutoChartingWindow(QMainWindow):
         exp_grid.addWidget(self.btn_export_xlsx, 1, 0)
         exp_grid.addWidget(self.btn_save_pptx, 1, 1)
         a5.addLayout(exp_grid)
-
-        self.btn_reset = QPushButton()
-        self.btn_reset.setObjectName("dangerSubtle")
-        self.btn_reset.clicked.connect(self.start_over)
-        a5.addWidget(self.btn_reset)
         controls_layout.addWidget(self.grp_actions)
         controls_layout.addStretch(1)
 
@@ -702,13 +702,17 @@ class AutoChartingWindow(QMainWindow):
             tb_stretch.addWidget(w)
         tb_stretch.addStretch(1)
 
+        self.btn_chart_options = QPushButton()
+        self.btn_chart_options.setObjectName("accentSecondary")
+        self.btn_chart_options.clicked.connect(self._open_chart_options)
+        tb_stretch.addWidget(self.btn_chart_options)
+
         tb_wrap.addLayout(tb_layout)
         tb_wrap.addLayout(tb_stretch)
         cc_layout.addWidget(chart_toolbar)
 
-        self.jmp_controls = JMPChartControlsBar(self._lang, self)
-        self.jmp_controls.styleChanged.connect(self._on_jmp_style_changed)
-        cc_layout.addWidget(self.jmp_controls)
+        self.chart_options_dialog = ChartOptionsDialog(self._lang, self)
+        self.chart_options_dialog.styleChanged.connect(self._on_jmp_style_changed)
 
         self.chart_view = ChartPreviewView(self)
         self.chart_view.zoomChanged.connect(self._on_zoom_changed)
@@ -733,10 +737,12 @@ class AutoChartingWindow(QMainWindow):
         self.summary_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         sc_layout.addWidget(self.vendor_summary_title)
         sc_layout.addWidget(self.summary_table, 1)
+        summary_card.setMinimumWidth(220)
         tables_splitter.addWidget(summary_card)
 
         fail_card = QFrame()
         fail_card.setObjectName("tableCard")
+        fail_card.setMinimumWidth(190)
         fc_layout = QVBoxLayout(fail_card)
         fc_layout.setContentsMargins(10, 8, 10, 8)
         fc_layout.setSpacing(5)
@@ -771,12 +777,21 @@ class AutoChartingWindow(QMainWindow):
         fc_layout.addWidget(self.fail_hint)
         fc_layout.addWidget(self.fail_table, 1)
         tables_splitter.addWidget(fail_card)
-        tables_splitter.setSizes([640, 380])
+
+        self.highlight_card = UnitHighlightCard(self._lang, self)
+        self.highlight_card.setMinimumWidth(190)
+        self.highlight_card.highlightChanged.connect(self._on_jmp_style_changed)
+        tables_splitter.addWidget(self.highlight_card)
+
+        tables_splitter.setStretchFactor(0, 5)
+        tables_splitter.setStretchFactor(1, 3)
+        tables_splitter.setStretchFactor(2, 3)
+        tables_splitter.setSizes([460, 300, 280])
 
         self.preview_splitter.addWidget(tables_splitter)
-        self.preview_splitter.setStretchFactor(0, 7)
+        self.preview_splitter.setStretchFactor(0, 8)
         self.preview_splitter.setStretchFactor(1, 3)
-        self.preview_splitter.setSizes([600, 240])
+        self.preview_splitter.setSizes([640, 230])
         right_layout.addWidget(self.preview_splitter, 1)
 
         self.main_splitter.addWidget(right_panel)
@@ -848,7 +863,9 @@ class AutoChartingWindow(QMainWindow):
         self.btn_topsub_mode.setText(self._t("mode_topsub_fatp"))
         self.btn_theme.setText(self._t("btn_theme_dark") if get_current_theme() == "light" else self._t("btn_theme_light"))
         self.btn_guide.setText(self._t("btn_guide"))
-        self.jmp_controls.apply_language(self._lang)
+        self.btn_chart_options.setText(self._t("btn_chart_options"))
+        self.chart_options_dialog.apply_language(self._lang)
+        self.highlight_card.apply_language(self._lang)
         self.help_data.set_help(self._t("sec_data_mapping"), self._t("help_sec_data"))
         self.help_vendor.set_help(self._t("sec_grouping"), self._t("help_sec_vendor"))
         self.help_charts.set_help(self._t("sec_charts_columns"), self._t("help_sec_charts"))
@@ -1008,12 +1025,17 @@ class AutoChartingWindow(QMainWindow):
         ]
         GuidedTourDialog(steps, title=self._t("btn_guide"), parent=self).exec()
 
+    def _open_chart_options(self) -> None:
+        self.chart_options_dialog.show()
+        self.chart_options_dialog.raise_()
+        self.chart_options_dialog.activateWindow()
+
     def _on_jmp_style_changed(self) -> None:
         if self._full_filtered_data is not None and self._chart_context is not None:
             self._render_composed_chart_data(self._selected_fail_sns() or None)
 
     def _on_unit_clicked(self, sn: str) -> None:
-        self.jmp_controls.set_highlighted_unit(sn or None)
+        self.highlight_card.set_highlighted_unit(sn or None)
         self._on_jmp_style_changed()
 
     def _close_figures(self) -> None:
@@ -1645,7 +1667,7 @@ class AutoChartingWindow(QMainWindow):
             self._fail_selection_ready = True
 
             unit_sns = filtered[key].astype(str).str.strip().tolist() if key and key in filtered.columns else []
-            self.jmp_controls.set_available_units(unit_sns)
+            self.highlight_card.set_available_units(unit_sns)
 
             self._progress(75, "Rendering high-DPI charts…")
             self._render_composed_chart_data(None)
@@ -1673,10 +1695,15 @@ class AutoChartingWindow(QMainWindow):
         ctx = self._chart_context
         if source is None or source.empty or ctx is None:
             return
+        hl_units = self.highlight_card.highlighted_units()
         chart_data = compose_pass_fail_data(
-            source, ctx["key"], ctx["columns"], ctx["specs"], selected_fail_sns
+            source, ctx["key"], ctx["columns"], ctx["specs"], selected_fail_sns, highlighted_sns=hl_units
         )
-        style_opts = self.jmp_controls.to_style_options(get_current_theme())
+        style_opts = self.chart_options_dialog.to_style_options(
+            get_current_theme(),
+            highlighted_units=hl_units,
+            selected_fail_sns=selected_fail_sns or (),
+        )
         figures: dict[str, Figure] = {}
         for chart_name in ctx["chart_names"]:
             figure = Figure(figsize=(13, 7.2), dpi=160)
@@ -2016,8 +2043,8 @@ class AutoChartingWindow(QMainWindow):
         self.summary_table.setRowCount(0)
         self.summary_table.setColumnCount(0)
         self.fail_search_edit.clear()
-        self.jmp_controls.set_available_units([])
-        self.jmp_controls.clear_highlight()
+        self.highlight_card.set_available_units([])
+        self.highlight_card.clear_highlight()
         self.fail_table.clear()
         self.fail_table.setRowCount(0)
         self.fail_table.setColumnCount(0)

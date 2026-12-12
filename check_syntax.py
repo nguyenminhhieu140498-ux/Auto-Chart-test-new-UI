@@ -14,6 +14,8 @@ MODULES = (
     "chart_viewer.py",
     "ui_shared.py",
     "jmp_models.py",
+    "jmp_icons.py",
+    "jmp_local_filter.py",
     "jmp_axis_dialog.py",
     "jmp_data_table.py",
     "jmp_stack_dialog.py",

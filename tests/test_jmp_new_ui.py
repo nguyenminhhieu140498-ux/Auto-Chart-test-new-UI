@@ -262,3 +262,217 @@ def test_launcher_end_to_end_mapping_to_data_table(qapp):
     for w in launcher._child_windows:
         w.close()
     launcher.close()
+
+
+def test_jmp_icons_all_toolbar_and_element_icons(qapp):
+    from jmp_icons import make_column_icon, make_element_icon, make_toolbar_icon
+
+    toolbar_names = [
+        "Arrow",
+        "Help",
+        "Selection",
+        "Scroller",
+        "Grabber",
+        "Brush",
+        "Lasso",
+        "Magnifier",
+        "Crosshair",
+        "Ruler",
+        "Show Data Table",
+        "Local Data Filter",
+    ]
+    assert len(toolbar_names) == 12
+    for name in toolbar_names:
+        ico = make_toolbar_icon(name, size=20)
+        assert not ico.isNull(), f"Toolbar icon {name} is null"
+        pm = ico.pixmap(20, 20)
+        assert not pm.isNull() and pm.width() == 20 and pm.height() == 20
+
+    element_names = [
+        "Points",
+        "Smoother",
+        "Line of Fit",
+        "Ellipse",
+        "Contour",
+        "Line",
+        "Bar",
+        "Area",
+        "Box Plot",
+        "Histogram",
+        "Heatmap",
+        "Pie",
+        "Treemap",
+        "Mosaic",
+        "Caption Box (Per Factor)",
+        "Formula",
+    ]
+    assert len(element_names) == 16
+    for name in element_names:
+        ico = make_element_icon(name, size=24)
+        assert not ico.isNull(), f"Element icon {name} is null"
+        pm = ico.pixmap(24, 24)
+        assert not pm.isNull() and pm.width() == 24 and pm.height() == 24
+
+    for ctype in ("Numeric", "Character"):
+        ico = make_column_icon(ctype, size=13)
+        assert not ico.isNull()
+
+
+def test_local_data_filter_panel_and_or_inverse_clear(qapp):
+    from jmp_local_filter import JMPLocalDataFilterPanel
+
+    df = _sample_df()
+    model = JMPDataTableModel(df=df, name="Filter Test", specs_by_col=_sample_specs(), sn_column="SN")
+    panel = JMPLocalDataFilterPanel(model)
+    panel.show()
+    qapp.processEvents()
+
+    # Initially no filter cards -> all True
+    assert list(panel.compute_mask(df)) == [True] * len(df)
+
+    # Add Vendor filter and toggle VendorA
+    panel.add_filter_column("Vendor", join_op="AND")
+    assert len(panel._cards) == 1
+    vendor_card = panel._cards[0]
+    btn_va = next(b for b in vendor_card._value_buttons if b.text() == "VendorA")
+    btn_va.setChecked(True)
+    qapp.processEvents()
+    # Rows 0, 1, 2 are VendorA
+    assert list(panel.compute_mask(df)) == [True, True, True, False, False, False]
+
+    # Add Config filter with AND and toggle CFG1 -> VendorA AND CFG1 (rows 0, 1)
+    panel.add_filter_column("Config", join_op="AND")
+    assert len(panel._cards) == 2
+    cfg_card = panel._cards[1]
+    btn_cfg1 = next(b for b in cfg_card._value_buttons if b.text() == "CFG1")
+    btn_cfg1.setChecked(True)
+    qapp.processEvents()
+    assert list(panel.compute_mask(df)) == [True, True, False, False, False, False]
+
+    # Switch second card to OR -> VendorA OR CFG1 (rows 0, 1, 2, 3)
+    cfg_card._toggle_join()
+    assert cfg_card.join_op == "OR"
+    qapp.processEvents()
+    assert list(panel.compute_mask(df)) == [True, True, True, True, False, False]
+
+    # Inverse flips mask -> rows 4, 5
+    panel._inverse_chk.setChecked(True)
+    qapp.processEvents()
+    assert list(panel.compute_mask(df)) == [False, False, False, False, True, True]
+
+    # Clear removes cards, resets Inverse, and restores all True
+    panel.clear_filters()
+    qapp.processEvents()
+    assert len(panel._cards) == 0
+    assert not panel._inverse_chk.isChecked()
+    assert list(panel.compute_mask(df)) == [True] * len(df)
+
+    panel.close()
+
+
+def test_graph_builder_v26_undo_facets_combo_filter_and_axis_drag(qapp):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QLabel
+
+    wide_model = JMPDataTableModel(
+        df=_sample_df(),
+        name="Wide",
+        specs_by_col=_sample_specs(),
+        sn_column="SN",
+    )
+    stacked = stack_dataframe(
+        wide_model,
+        ["Gap_Top", "Gap_Bot"],
+        eliminate_missing=True,
+    )
+    orig_len = len(stacked.df)
+
+    gb = JMPGraphBuilderWindow(stacked)
+    gb.show()
+    qapp.processEvents()
+
+    # Initially no zones assigned -> Recall / Dialog visible, Undo / Start Over hidden
+    assert gb.btn_recall.isVisibleTo(gb)
+    assert gb.btn_dialog.isVisibleTo(gb)
+    assert not gb.btn_undo.isVisibleTo(gb)
+    assert not gb.btn_start_over.isVisibleTo(gb)
+
+    # Assign X and Y -> switches to Undo / Start Over
+    gb.set_zones({"X": "Label", "Y": "Data"})
+    qapp.processEvents()
+    assert not gb.btn_recall.isVisibleTo(gb)
+    assert not gb.btn_dialog.isVisibleTo(gb)
+    assert gb.btn_undo.isVisibleTo(gb)
+    assert gb.btn_start_over.isVisibleTo(gb)
+
+    # Assign Group X and Group Y -> faceted rendering (2 Configs x 2 Vendors = 4 axes)
+    gb.set_zones({"X": "Label", "Y": "Data", "Group X": "Config", "Group Y": "Vendor"})
+    gb.set_active_elements(["Line", "Box Plot"])
+    gb.render_graph()
+    qapp.processEvents()
+    assert len(gb.figure.axes) == 4
+
+    # Stacked property cards for Line + Box Plot
+    card_headers = [lbl.text() for lbl in gb.findChildren(QLabel) if lbl.text().startswith("▾ ")]
+    assert any("Line" in t for t in card_headers)
+    assert any("Box Plot" in t for t in card_headers)
+
+    # Undo restores previous state (before set_active_elements -> back to Points only or previous zones)
+    prev_elems = list(gb.get_active_elements())
+    gb.undo()
+    qapp.processEvents()
+    assert gb.get_active_elements() != prev_elems or gb.get_zones()["Group X"] is None
+
+    # Start Over clears all zones and switches back to Recall / Dialog
+    gb.start_over()
+    qapp.processEvents()
+    assert all(v is None for v in gb.get_zones().values())
+    assert gb.btn_recall.isVisibleTo(gb)
+    assert gb.btn_dialog.isVisibleTo(gb)
+    assert not gb.btn_undo.isVisibleTo(gb)
+
+    # Re-assign and test Local Data Filter toggle without mutating model.df
+    gb.set_zones({"X": "Label", "Y": "Data", "Overlay": "SN"})
+    gb.set_active_elements(["Line"])
+    gb.render_graph()
+    qapp.processEvents()
+    lines_before = sum(len(ax.lines) for ax in gb.figure.axes)
+
+    filter_btn = gb._toolbar_buttons["Local Data Filter"]
+    filter_btn.setChecked(True)
+    qapp.processEvents()
+    assert gb._local_filter_panel is not None
+    assert gb._local_filter_panel.isVisibleTo(gb)
+
+    gb._local_filter_panel.add_filter_column("Vendor")
+    v_card = gb._local_filter_panel._cards[0]
+    btn_va = next(b for b in v_card._value_buttons if b.text() == "VendorA")
+    btn_va.setChecked(True)
+    qapp.processEvents()
+    lines_after = sum(len(ax.lines) for ax in gb.figure.axes)
+    assert lines_after < lines_before
+    assert len(stacked.df) == orig_len  # model.df untouched
+
+    # Axis drag pan/zoom updates _y_axis_settings and ax.get_ylim()
+    ax = gb.figure.axes[0]
+    bbox = ax.get_window_extent()
+    y0_before, y1_before = ax.get_ylim()
+    gb._axis_drag = {
+        "axis": "y",
+        "mode": "pan",
+        "ax": ax,
+        "bbox": bbox,
+        "start_x": bbox.x0 - 10.0,
+        "start_y": bbox.y0 + bbox.height * 0.5,
+        "ylim": (y0_before, y1_before),
+        "xlim": ax.get_xlim(),
+    }
+    gb._on_canvas_hover(SimpleNamespace(x=bbox.x0 - 10.0, y=bbox.y0 + bbox.height * 0.75, inaxes=None))
+    y0_after, y1_after = ax.get_ylim()
+    assert y0_after != pytest.approx(y0_before)
+    assert y1_after != pytest.approx(y1_before)
+    assert gb._y_axis_settings.minimum == pytest.approx(min(y0_after, y1_after))
+    assert gb._y_axis_settings.maximum == pytest.approx(max(y0_after, y1_after))
+    gb._axis_drag = None
+
+    gb.close()

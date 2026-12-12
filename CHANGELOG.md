@@ -3,6 +3,13 @@
 All notable changes to **Auto Chart - test new UI** are documented here.
 Each update increments `APP_VERSION` in `version.py` and tags the release (`vX.Y.Z`).
 
+## v2.6.0 — 2026-12-12
+### JMP Graph Builder Polish, 12-Icon Toolbar & Local Data Filter
+- **JMP Typography & Non-Overlapping X Labels:** Refined Graph Builder typography and adaptive X-axis label layout so dense factor labels remain crisp and non-overlapping.
+- **Exact Element Styling:** Exact JMP styling for Box Plot, Points, Line, and Line+Box Plot combinations, plus **Group X / Group Y** faceted beige headers.
+- **12-Icon JMP Top-Right Toolbar (`jmp_icons.py`):** Added full 12-icon JMP toolbar with **Selection** (including clipboard copy), **Grabber** pan/zoom, **Show Data Table** (raises/focuses the exact source `JMPDataTableWindow`), and **Local Data Filter** (`jmp_local_filter.py`) supporting multi-column **AND/OR** filtering.
+- **Workflow & Axis Interaction:** Added **Undo / Start Over / Done** actions, direct axis drag pan/zoom, and double-click **Axis Settings** dialog.
+
 ## v2.5.0 — 2026-12-11
 ### JMP-Style Multi-Window Architecture (Launcher -> Data Table -> Stack -> Graph Builder)
 - **Unit Mapping Launcher (`jmp_launcher.py`):** New default entry window (`JMPLauncherWindow`) preserving all SN + Build Matrix Config mapping, Insight Raw header selection, fuzzy match, deduplication, and sheet spec auto-extraction, with a primary **"Open Data Table (JMP)"** button and quick-launch buttons for **Top Sub vs FATP**, **Flatness Heatmap (2D/3D)**, **Classic Mode**, Light/Dark theme, and EN/ZH/VI language switcher.

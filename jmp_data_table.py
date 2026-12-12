@@ -835,9 +835,10 @@ class JMPDataTableWindow(QMainWindow):
                 f"Graph Builder module is not available:\n{exc}",
             )
             return
-        win = JMPGraphBuilderWindow(self._model, lang=self._lang)
-        self._child_windows.append(win)
-        win.show()
+        gb = JMPGraphBuilderWindow(self._model, lang=self._lang, parent=None)
+        gb._source_table_window = self
+        self._child_windows.append(gb)
+        gb.show()
 
     def _on_open_spec_limits(self) -> None:
         dlg = SpecLimitsDialog(self._model, parent=self)

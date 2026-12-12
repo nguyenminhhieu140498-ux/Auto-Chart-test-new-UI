@@ -1,6 +1,7 @@
 """JMP-style Data Table window with virtualized QTableView, live row/column sidebars, and JMP toolbar."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -8,15 +9,18 @@ import numpy as np
 import pandas as pd
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QEvent,
     QItemSelection,
     QItemSelectionModel,
     QItemSelectionRange,
     QModelIndex,
+    QObject,
     Qt,
 )
-from PySide6.QtGui import QAction, QBrush, QColor, QFont, QIcon
+from PySide6.QtGui import QAction, QBrush, QCloseEvent, QColor, QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -297,9 +301,59 @@ class SpecLimitsDialog(QDialog):
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(8)
 
-        info = QLabel("Edit LSL, Target, and USL for numeric columns. Leave blank to clear a bound.")
+        info = QLabel(
+            "Edit LSL, Target, and USL for numeric columns (supports Ctrl/Cmd+C and Ctrl/Cmd+V). "
+            "Leave blank to clear a bound."
+        )
         info.setObjectName("mutedLabel")
+        info.setWordWrap(True)
         lay.addWidget(info)
+
+        # Excel-style header filter bar
+        filter_bar = QHBoxLayout()
+        filter_bar.setContentsMargins(0, 0, 0, 0)
+        filter_bar.setSpacing(6)
+
+        self.edit_search = QLineEdit()
+        self.edit_search.setPlaceholderText("Search columns...")
+        self.edit_search.setClearButtonEnabled(True)
+        self.edit_search.textChanged.connect(self._apply_filter)
+        filter_bar.addWidget(self.edit_search, 1)
+
+        self.combo_filter = QComboBox()
+        self.combo_filter.addItems(["All", "Missing Spec", "Has Spec"])
+        self.combo_filter.currentIndexChanged.connect(self._apply_filter)
+        filter_bar.addWidget(self.combo_filter)
+
+        lay.addLayout(filter_bar)
+
+        # Quick Apply to Filtered bar
+        quick_bar = QHBoxLayout()
+        quick_bar.setContentsMargins(0, 0, 0, 0)
+        quick_bar.setSpacing(6)
+
+        self.edit_quick_lsl = QLineEdit()
+        self.edit_quick_lsl.setPlaceholderText("LSL")
+        self.edit_quick_lsl.setFixedWidth(90)
+        quick_bar.addWidget(self.edit_quick_lsl)
+
+        self.edit_quick_target = QLineEdit()
+        self.edit_quick_target.setPlaceholderText("Target")
+        self.edit_quick_target.setFixedWidth(90)
+        quick_bar.addWidget(self.edit_quick_target)
+
+        self.edit_quick_usl = QLineEdit()
+        self.edit_quick_usl.setPlaceholderText("USL")
+        self.edit_quick_usl.setFixedWidth(90)
+        quick_bar.addWidget(self.edit_quick_usl)
+
+        self.btn_apply_filtered = QPushButton("Apply to Filtered")
+        self.btn_apply_filtered.setToolTip("Apply non-blank LSL / Target / USL values to all visible rows")
+        self.btn_apply_filtered.clicked.connect(self._apply_to_filtered)
+        quick_bar.addWidget(self.btn_apply_filtered)
+        quick_bar.addStretch(1)
+
+        lay.addLayout(quick_bar)
 
         self.table = QTableWidget()
         self.table.setColumnCount(5)
@@ -308,7 +362,18 @@ class SpecLimitsDialog(QDialog):
         for c in range(1, 5):
             self.table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
+        self.table.installEventFilter(self)
         lay.addWidget(self.table, 1)
+
+        self._copy_shortcut = QShortcut(QKeySequence.StandardKey.Copy, self.table)
+        self._copy_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._copy_shortcut.activated.connect(self.copy_selection)
+
+        self._paste_shortcut = QShortcut(QKeySequence.StandardKey.Paste, self.table)
+        self._paste_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._paste_shortcut.activated.connect(self.paste_selection)
 
         btns = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -344,6 +409,131 @@ class SpecLimitsDialog(QDialog):
             fail_item.setFlags(fail_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             fail_item.setTextAlignment(int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
             self.table.setItem(r, 4, fail_item)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self.table and event.type() == QEvent.Type.KeyPress:
+            if event.matches(QKeySequence.StandardKey.Copy):
+                self.copy_selection()
+                return True
+            if event.matches(QKeySequence.StandardKey.Paste):
+                self.paste_selection()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _apply_filter(self) -> None:
+        query = self.edit_search.text().strip().lower()
+        mode = self.combo_filter.currentText()
+        for r in range(self.table.rowCount()):
+            col_item = self.table.item(r, 0)
+            col_name = col_item.text() if col_item is not None else ""
+            has_spec = any(
+                (self.table.item(r, c).text().strip() if self.table.item(r, c) is not None else "") != ""
+                for c in (1, 2, 3)
+            )
+            match_search = not query or query in col_name.lower()
+            if mode == "Missing Spec":
+                match_mode = not has_spec
+            elif mode == "Has Spec":
+                match_mode = has_spec
+            else:
+                match_mode = True
+            self.table.setRowHidden(r, not (match_search and match_mode))
+
+    def _apply_to_filtered(self) -> None:
+        updates: dict[int, str] = {}
+        for col_idx, edit in (
+            (1, self.edit_quick_lsl),
+            (2, self.edit_quick_target),
+            (3, self.edit_quick_usl),
+        ):
+            raw = edit.text().strip()
+            if not raw:
+                continue
+            try:
+                val = self._parse_float(raw)
+            except ValueError:
+                QMessageBox.warning(self, "Spec Limits", f"Invalid numeric value: '{raw}'.")
+                return
+            updates[col_idx] = "" if val is None else f"{val:g}"
+
+        if not updates:
+            return
+
+        for r in range(self.table.rowCount()):
+            if self.table.isRowHidden(r):
+                continue
+            for col_idx, txt in updates.items():
+                item = self.table.item(r, col_idx)
+                if item is None:
+                    item = QTableWidgetItem(txt)
+                    self.table.setItem(r, col_idx, item)
+                else:
+                    item.setText(txt)
+        self._apply_filter()
+
+    def copy_selection(self) -> None:
+        """Copy selected cells as rectangular TSV text to the system clipboard."""
+        indexes = [idx for idx in self.table.selectedIndexes() if not self.table.isRowHidden(idx.row())]
+        if not indexes:
+            r, c = self.table.currentRow(), self.table.currentColumn()
+            if r < 0 or c < 0 or self.table.isRowHidden(r):
+                return
+            item = self.table.item(r, c)
+            QApplication.clipboard().setText(item.text() if item is not None else "")
+            return
+
+        rows = sorted({idx.row() for idx in indexes})
+        cols = sorted({idx.column() for idx in indexes})
+        selected_set = {(idx.row(), idx.column()) for idx in indexes}
+        lines: list[str] = []
+        for r in rows:
+            row_vals: list[str] = []
+            for c in cols:
+                if (r, c) in selected_set:
+                    item = self.table.item(r, c)
+                    row_vals.append(item.text() if item is not None else "")
+                else:
+                    row_vals.append("")
+            lines.append("\t".join(row_vals))
+        QApplication.clipboard().setText("\n".join(lines))
+
+    def paste_selection(self, text: str | None = None) -> None:
+        """Paste rectangular TSV data (Excel or internal cells) starting at current cell."""
+        raw = QApplication.clipboard().text() if text is None else text
+        if not raw:
+            return
+        lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        if not lines:
+            return
+
+        start_row = self.table.currentRow()
+        start_col = self.table.currentColumn()
+        if start_row < 0:
+            start_row = 0
+        if start_col < 1 or start_col > 3:
+            start_col = 1
+
+        visible_rows = [
+            r for r in range(start_row, self.table.rowCount()) if not self.table.isRowHidden(r)
+        ]
+        for row_offset, line in enumerate(lines):
+            if row_offset >= len(visible_rows):
+                break
+            target_row = visible_rows[row_offset]
+            cells = line.split("\t")
+            for col_offset, val in enumerate(cells):
+                target_col = start_col + col_offset
+                if target_col < 1 or target_col > 3:
+                    continue
+                item = self.table.item(target_row, target_col)
+                if item is None:
+                    item = QTableWidgetItem(val.strip())
+                    self.table.setItem(target_row, target_col, item)
+                else:
+                    item.setText(val.strip())
+        self._apply_filter()
 
     @staticmethod
     def _parse_float(text: str) -> float | None:
@@ -423,6 +613,11 @@ class JMPDataTableWindow(QMainWindow):
         self.act_graph_builder.setToolTip("Open JMP Drag & Drop Graph Builder")
         self.act_graph_builder.triggered.connect(self._on_open_graph_builder)
         tb.addAction(self.act_graph_builder)
+
+        self.act_tabulate = QAction("Tabulate", self)
+        self.act_tabulate.setToolTip("Open JMP Tabulate summary table builder")
+        self.act_tabulate.triggered.connect(self._on_open_tabulate)
+        tb.addAction(self.act_tabulate)
 
         self.act_spec_limits = QAction("Spec Limits", self)
         self.act_spec_limits.setToolTip("View and edit USL / Target / LSL spec limits")
@@ -840,6 +1035,20 @@ class JMPDataTableWindow(QMainWindow):
         self._child_windows.append(gb)
         gb.show()
 
+    def _on_open_tabulate(self) -> None:
+        try:
+            from jmp_tabulate import JMPTabulateWindow
+        except ImportError as exc:
+            QMessageBox.warning(
+                self,
+                "Tabulate",
+                f"Tabulate module is not available:\n{exc}",
+            )
+            return
+        win = JMPTabulateWindow(self._model, lang=self._lang)
+        self._child_windows.append(win)
+        win.show()
+
     def _on_open_spec_limits(self) -> None:
         dlg = SpecLimitsDialog(self._model, parent=self)
         dlg.exec()
@@ -858,7 +1067,7 @@ class JMPDataTableWindow(QMainWindow):
         self._child_windows.append(win)
         win.show()
 
-    def _on_export(self) -> None:
+    def _export_to_file(self) -> bool:
         default_name = f"{self._model.name.replace(' ', '_')}.xlsx"
         path, _ = QFileDialog.getSaveFileName(
             self,
@@ -867,7 +1076,7 @@ class JMPDataTableWindow(QMainWindow):
             "Excel Workbook (*.xlsx);;CSV File (*.csv)",
         )
         if not path:
-            return
+            return False
         df_out = self._model.active_dataframe()
         out_path = Path(path)
         try:
@@ -878,8 +1087,39 @@ class JMPDataTableWindow(QMainWindow):
                     out_path = out_path.with_suffix(".xlsx")
                 df_out.to_excel(out_path, index=False)
             self._status_bar.showMessage(f"Exported {len(df_out):,} rows to {out_path.name}", 5000)
+            return True
         except Exception as exc:
             QMessageBox.critical(self, "Export Error", f"Failed to export table:\n{exc}")
+            return False
+
+    def _on_export(self) -> None:
+        self._export_to_file()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen" or getattr(
+            self, "_suppress_close_prompt", False
+        ):
+            event.accept()
+            return
+
+        msg = QMessageBox(self)
+        msg.setWindowTitle("Save Data Table")
+        msg.setText(f"Do you want to save '{self._model.name}' before closing?")
+        msg.setIcon(QMessageBox.Icon.Question)
+        btn_save = msg.addButton("Save", QMessageBox.ButtonRole.AcceptRole)
+        btn_dont_save = msg.addButton("Don't Save", QMessageBox.ButtonRole.DestructiveRole)
+        btn_cancel = msg.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        msg.setDefaultButton(btn_save)
+        msg.exec()
+
+        clicked = msg.clickedButton()
+        if clicked == btn_cancel:
+            event.ignore()
+            return
+        if clicked == btn_save and not self._export_to_file():
+            event.ignore()
+            return
+        event.accept()
 
     def _on_toggle_theme(self) -> None:
         next_theme = "dark" if get_current_theme() == "light" else "light"

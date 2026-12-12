@@ -3,7 +3,7 @@ from __future__ import annotations
 
 APP_NAME = "Auto Chart - test new UI"
 APP_SLUG = "Auto-Chart-test-new-UI"
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 APP_VERSION_TAG = f"v{APP_VERSION}"
 APP_DISPLAY_TITLE = f"{APP_NAME} {APP_VERSION_TAG}"
 APP_AUTHOR = "Hiro Nguyen"

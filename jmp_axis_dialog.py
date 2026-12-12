@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QColorDialog,
     QComboBox,
@@ -14,12 +15,15 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPushButton,
     QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -75,6 +79,9 @@ class AxisSettings:
     ticks_inside: bool = False
     label_orientation: str = "Automatic"  # "Automatic" | "Horizontal" | "Vertical" | "Slanted"
     ref_lines: list[ReferenceLineSpec] = field(default_factory=list)
+    value_order: list[str] = field(default_factory=list)
+    show_tick_labels: bool = True
+    wrap_lines: int = 4
 
 
 class _AxisPreviewWidget(QWidget):
@@ -590,4 +597,556 @@ class JMPAxisSettingsDialog(QDialog):
             ticks_inside=self.chk_ticks_inside.isChecked(),
             label_orientation=self.cb_orient.currentText(),
             ref_lines=[ReferenceLineSpec(**vars(r)) for r in self._ref_lines],
+            value_order=list(self._settings.value_order),
+            show_tick_labels=self._settings.show_tick_labels,
+            wrap_lines=self._settings.wrap_lines,
+        )
+
+
+class JMPValueOrderDialog(QDialog):
+    """JMP-style Value Order dialog for customizing categorical X-axis ordering."""
+
+    def __init__(
+        self,
+        values: list[str] | tuple[str, ...] = (),
+        current_order: list[str] | None = None,
+        *,
+        title: str = "Value Order",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(400, 420)
+        self._original_values: list[str] = [str(v) for v in values]
+        initial_custom = bool(current_order)
+        if current_order:
+            seen: set[str] = set()
+            ordered: list[str] = []
+            for v in current_order:
+                sv = str(v)
+                if sv not in seen:
+                    seen.add(sv)
+                    ordered.append(sv)
+            for v in self._original_values:
+                if v not in seen:
+                    seen.add(v)
+                    ordered.append(v)
+        else:
+            ordered = list(self._original_values)
+
+        self._build_ui(ordered, initial_custom)
+
+    def _build_ui(self, ordered: list[str], initial_custom: bool) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 10, 12, 10)
+        root.setSpacing(8)
+
+        self.chk_custom = QCheckBox("Custom Order")
+        self.chk_custom.setChecked(initial_custom)
+        self.chk_custom.stateChanged.connect(lambda *_: self._sync_enabled())
+        root.addWidget(self.chk_custom)
+
+        body = QHBoxLayout()
+        body.setSpacing(8)
+
+        self.list_widget = QListWidget()
+        self.list_widget.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        for v in ordered:
+            self.list_widget.addItem(QListWidgetItem(v))
+        body.addWidget(self.list_widget, 1)
+
+        btn_col = QVBoxLayout()
+        btn_col.setSpacing(5)
+        self.btn_up = QPushButton("Up")
+        self.btn_down = QPushButton("Down")
+        self.btn_reverse = QPushButton("Reverse")
+        self.btn_top = QPushButton("Top")
+        self.btn_bottom = QPushButton("Bottom")
+        self.btn_reset = QPushButton("Reset")
+
+        self.btn_up.clicked.connect(self._move_up)
+        self.btn_down.clicked.connect(self._move_down)
+        self.btn_reverse.clicked.connect(self._reverse_order)
+        self.btn_top.clicked.connect(self._move_top)
+        self.btn_bottom.clicked.connect(self._move_bottom)
+        self.btn_reset.clicked.connect(self._reset_order)
+
+        for b in (self.btn_up, self.btn_down, self.btn_reverse, self.btn_top, self.btn_bottom, self.btn_reset):
+            btn_col.addWidget(b)
+        btn_col.addStretch(1)
+        body.addLayout(btn_col)
+        root.addLayout(body, 1)
+
+        add_row = QHBoxLayout()
+        add_row.setSpacing(6)
+        self.ed_enter_value = QLineEdit()
+        self.ed_enter_value.setPlaceholderText("Enter value")
+        self.ed_enter_value.returnPressed.connect(self._add_value)
+        self.btn_add_value = QPushButton("+")
+        self.btn_add_value.setFixedWidth(34)
+        self.btn_add_value.clicked.connect(self._add_value)
+        add_row.addWidget(self.ed_enter_value, 1)
+        add_row.addWidget(self.btn_add_value)
+        root.addLayout(add_row)
+
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_ok = QPushButton("OK")
+        self.btn_ok.setDefault(True)
+        self.btn_cancel.clicked.connect(self.reject)
+        self.btn_ok.clicked.connect(self.accept)
+        foot.addWidget(self.btn_cancel)
+        foot.addWidget(self.btn_ok)
+        root.addLayout(foot)
+
+        self._sync_enabled()
+
+    def _sync_enabled(self) -> None:
+        enabled = self.chk_custom.isChecked()
+        for w in (
+            self.list_widget,
+            self.btn_up,
+            self.btn_down,
+            self.btn_reverse,
+            self.btn_top,
+            self.btn_bottom,
+            self.btn_reset,
+            self.ed_enter_value,
+            self.btn_add_value,
+        ):
+            w.setEnabled(enabled)
+
+    def _selected_rows(self) -> list[int]:
+        return sorted({idx.row() for idx in self.list_widget.selectedIndexes()})
+
+    def _all_items(self) -> list[str]:
+        return [self.list_widget.item(i).text() for i in range(self.list_widget.count())]
+
+    def _set_items(self, items: list[str], selected_texts: set[str] | None = None) -> None:
+        self.list_widget.clear()
+        for text in items:
+            it = QListWidgetItem(text)
+            self.list_widget.addItem(it)
+            if selected_texts and text in selected_texts:
+                it.setSelected(True)
+
+    def _move_up(self) -> None:
+        rows = self._selected_rows()
+        if not rows or rows[0] == 0:
+            return
+        items = self._all_items()
+        sel_texts = {items[r] for r in rows}
+        for r in rows:
+            items[r - 1], items[r] = items[r], items[r - 1]
+        self._set_items(items, sel_texts)
+
+    def _move_down(self) -> None:
+        rows = self._selected_rows()
+        items = self._all_items()
+        if not rows or rows[-1] >= len(items) - 1:
+            return
+        sel_texts = {items[r] for r in rows}
+        for r in reversed(rows):
+            items[r + 1], items[r] = items[r], items[r + 1]
+        self._set_items(items, sel_texts)
+
+    def _move_top(self) -> None:
+        rows = self._selected_rows()
+        if not rows:
+            return
+        items = self._all_items()
+        sel = [items[r] for r in rows]
+        sel_set = set(sel)
+        rest = [v for i, v in enumerate(items) if i not in set(rows)]
+        self._set_items(sel + rest, sel_set)
+
+    def _move_bottom(self) -> None:
+        rows = self._selected_rows()
+        if not rows:
+            return
+        items = self._all_items()
+        sel = [items[r] for r in rows]
+        sel_set = set(sel)
+        rest = [v for i, v in enumerate(items) if i not in set(rows)]
+        self._set_items(rest + sel, sel_set)
+
+    def _reverse_order(self) -> None:
+        items = self._all_items()
+        sel_texts = {items[r] for r in self._selected_rows()}
+        items.reverse()
+        self._set_items(items, sel_texts)
+
+    def _reset_order(self) -> None:
+        self._set_items(list(self._original_values))
+
+    def _add_value(self) -> None:
+        val = self.ed_enter_value.text().strip()
+        if not val:
+            return
+        if not self.chk_custom.isChecked():
+            self.chk_custom.setChecked(True)
+        existing = self._all_items()
+        if val not in existing:
+            self.list_widget.addItem(QListWidgetItem(val))
+        self.ed_enter_value.clear()
+
+    def get_order(self) -> list[str]:
+        if not self.chk_custom.isChecked():
+            return []
+        return self._all_items()
+
+
+class _XAxisPreviewWidget(QWidget):
+    """Horizontal bottom X-axis preview bar matching JMP X Axis Settings."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumHeight(74)
+        self._settings = AxisSettings()
+        self._categories: list[str] = []
+        self._default_min = 0.0
+        self._default_max = 10.0
+
+    def set_preview_data(
+        self,
+        settings: AxisSettings,
+        categories: list[str],
+        default_min: float,
+        default_max: float,
+    ) -> None:
+        self._settings = settings
+        self._categories = list(categories)
+        self._default_min = default_min
+        self._default_max = default_max
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        w, h = self.width(), self.height()
+        p.fillRect(0, 0, w, h, QColor("#ececee"))
+
+        left, right = 24, max(44, w - 24)
+        bar_y, bar_h = 10, 20
+        bar_w = max(40, right - left)
+        p.fillRect(left, bar_y, bar_w, bar_h, QColor("#ffffff"))
+        p.setPen(QPen(QColor("#a0a4ac"), 1))
+        p.drawRect(left, bar_y, bar_w, bar_h)
+
+        font = p.font()
+        font.setPointSize(9)
+        p.setFont(font)
+
+        cats = list(self._settings.value_order) if self._settings.value_order else list(self._categories)
+        if cats:
+            if self._settings.reverse_order:
+                cats = list(reversed(cats))
+            n = len(cats)
+            for idx, label in enumerate(cats[:16]):
+                frac = (idx + 0.5) / min(n, 16)
+                x = int(round(left + frac * bar_w))
+                p.setPen(QPen(QColor("#33363c"), 1))
+                p.drawLine(x, bar_y + bar_h, x, bar_y + bar_h + 4)
+                if self._settings.show_tick_labels:
+                    p.drawText(x - 28, bar_y + bar_h + 6, 56, 20, Qt.AlignmentFlag.AlignCenter, label[:10])
+        else:
+            vmin = self._settings.minimum if self._settings.minimum is not None else self._default_min
+            vmax = self._settings.maximum if self._settings.maximum is not None else self._default_max
+            if vmax <= vmin:
+                vmax = vmin + 1.0
+            inc = self._settings.increment
+            if inc is None or inc <= 0:
+                inc = (vmax - vmin) / 5.0
+            n_ticks = min(12, max(2, int((vmax - vmin) / inc) + 1))
+            cur = vmin
+            for _ in range(n_ticks):
+                if cur > vmax + 1e-9:
+                    break
+                frac = (cur - vmin) / (vmax - vmin)
+                if self._settings.reverse_order:
+                    frac = 1.0 - frac
+                x = int(round(left + max(0.0, min(1.0, frac)) * bar_w))
+                p.setPen(QPen(QColor("#33363c"), 1))
+                p.drawLine(x, bar_y + bar_h, x, bar_y + bar_h + 4)
+                if self._settings.show_tick_labels:
+                    p.drawText(x - 22, bar_y + bar_h + 6, 44, 18, Qt.AlignmentFlag.AlignCenter, f"{cur:.3g}")
+                cur += inc
+
+        # Draw reference lines if numeric scale applies
+        vmin = self._settings.minimum if self._settings.minimum is not None else self._default_min
+        vmax = self._settings.maximum if self._settings.maximum is not None else self._default_max
+        if vmax <= vmin:
+            vmax = vmin + 1.0
+        for rl in self._settings.ref_lines:
+            frac = (rl.value - vmin) / (vmax - vmin)
+            if self._settings.reverse_order:
+                frac = 1.0 - frac
+            frac = max(0.0, min(1.0, frac))
+            x = int(round(left + frac * bar_w))
+            p.setPen(QPen(QColor(rl.line_color), 1.5))
+            p.drawLine(x, bar_y + 1, x, bar_y + bar_h - 1)
+
+
+class JMPXAxisSettingsDialog(QDialog):
+    """JMP-style X Axis Settings dialog with Scale, Increment, Axis Label Row, Value Order, Reference Lines, and bottom Preview."""
+
+    def __init__(
+        self,
+        settings: AxisSettings | None = None,
+        *,
+        categories: list[str] | None = None,
+        axis_title: str = "X Axis Settings",
+        default_min: float = 0.0,
+        default_max: float = 10.0,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(axis_title)
+        self.resize(740, 520)
+        self._settings = settings or AxisSettings()
+        self._categories: list[str] = [str(c) for c in (categories or [])]
+        self._value_order: list[str] = list(self._settings.value_order)
+        self._default_min = float(default_min)
+        self._default_max = float(default_max)
+        self._ref_lines: list[ReferenceLineSpec] = [
+            ReferenceLineSpec(**vars(r)) for r in (self._settings.ref_lines or [])
+        ]
+
+        self._build_ui()
+        self._load_from_settings()
+        self._refresh_preview()
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 10, 12, 10)
+        root.setSpacing(10)
+
+        top_cols = QHBoxLayout()
+        top_cols.setSpacing(10)
+        root.addLayout(top_cols, 1)
+
+        # ── Left Column: Scale + Tick/Bin Increment ──────────────────────
+        left_col = QVBoxLayout()
+        left_col.setSpacing(10)
+
+        g_scale = QGroupBox("Scale")
+        s_grid = QGridLayout(g_scale)
+        s_grid.setSpacing(6)
+        s_grid.addWidget(QLabel("Minimum:"), 0, 0)
+        self.ed_min = QLineEdit()
+        self.ed_min.setPlaceholderText(f"{self._default_min:g}")
+        self.ed_min.textChanged.connect(self._refresh_preview)
+        s_grid.addWidget(self.ed_min, 0, 1)
+
+        s_grid.addWidget(QLabel("Maximum:"), 1, 0)
+        self.ed_max = QLineEdit()
+        self.ed_max.setPlaceholderText(f"{self._default_max:g}")
+        self.ed_max.textChanged.connect(self._refresh_preview)
+        s_grid.addWidget(self.ed_max, 1, 1)
+
+        self.chk_reverse = QCheckBox("Reverse Order")
+        self.chk_reverse.stateChanged.connect(lambda *_: self._refresh_preview())
+        s_grid.addWidget(self.chk_reverse, 2, 0, 1, 2)
+        left_col.addWidget(g_scale)
+
+        g_tick = QGroupBox("Tick/Bin Increment")
+        t_grid = QGridLayout(g_tick)
+        t_grid.setSpacing(6)
+        t_grid.addWidget(QLabel("Increment:"), 0, 0)
+        self.ed_inc = QLineEdit()
+        self.ed_inc.setPlaceholderText("Auto")
+        self.ed_inc.textChanged.connect(self._refresh_preview)
+        t_grid.addWidget(self.ed_inc, 0, 1)
+        left_col.addWidget(g_tick)
+        left_col.addStretch(1)
+        top_cols.addLayout(left_col, 2)
+
+        # ── Middle Column: Axis Label Row ────────────────────────────────
+        g_lbl = QGroupBox("Axis Label Row")
+        l_lay = QVBoxLayout(g_lbl)
+        l_lay.setSpacing(6)
+
+        self.chk_auto_ticks = QCheckBox("Automatic Tick Marks")
+        self.chk_show_tick_labels = QCheckBox("Show Tick Labels")
+        self.chk_show_tick_labels.stateChanged.connect(lambda *_: self._refresh_preview())
+        l_lay.addWidget(self.chk_auto_ticks)
+        l_lay.addWidget(self.chk_show_tick_labels)
+
+        ori_row = QHBoxLayout()
+        ori_row.addWidget(QLabel("Label Orientation:"))
+        self.cb_orient = QComboBox()
+        self.cb_orient.addItems(["Automatic", "Horizontal", "Vertical", "Slanted"])
+        ori_row.addWidget(self.cb_orient, 1)
+        l_lay.addLayout(ori_row)
+
+        wrap_row = QHBoxLayout()
+        wrap_row.addWidget(QLabel("Wrap Lines:"))
+        self.sp_wrap_lines = QSpinBox()
+        self.sp_wrap_lines.setRange(1, 12)
+        self.sp_wrap_lines.setValue(4)
+        wrap_row.addWidget(self.sp_wrap_lines)
+        wrap_row.addStretch(1)
+        l_lay.addLayout(wrap_row)
+
+        self.tbl_labels = QTableWidget(0, 2)
+        self.tbl_labels.setHorizontalHeaderLabels(["Value", "Label"])
+        self.tbl_labels.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.tbl_labels.verticalHeader().setVisible(False)
+        self.tbl_labels.setMinimumHeight(140)
+        l_lay.addWidget(self.tbl_labels, 1)
+
+        val_order_row = QHBoxLayout()
+        self.btn_value_order = QPushButton("Value Order…")
+        self.btn_value_order.clicked.connect(self._open_value_order)
+        val_order_row.addWidget(self.btn_value_order)
+        val_order_row.addStretch(1)
+        l_lay.addLayout(val_order_row)
+        top_cols.addWidget(g_lbl, 3)
+
+        # ── Right Column: Reference Lines ────────────────────────────────
+        g_ref = QGroupBox("Reference Lines")
+        r_lay = QVBoxLayout(g_ref)
+        r_lay.setSpacing(6)
+
+        r_form = QGridLayout()
+        r_form.setSpacing(5)
+        r_form.addWidget(QLabel("Value:"), 0, 0)
+        self.ed_ref_val = QLineEdit()
+        self.ed_ref_val.setPlaceholderText("e.g. 2.5")
+        r_form.addWidget(self.ed_ref_val, 0, 1)
+
+        r_form.addWidget(QLabel("Label:"), 1, 0)
+        self.ed_ref_lbl = QLineEdit()
+        self.ed_ref_lbl.setPlaceholderText("Target")
+        r_form.addWidget(self.ed_ref_lbl, 1, 1)
+        r_lay.addLayout(r_form)
+
+        r_btns = QHBoxLayout()
+        self.btn_ref_add = QPushButton("Add")
+        self.btn_ref_remove = QPushButton("Remove")
+        self.btn_ref_add.clicked.connect(self._add_ref_line)
+        self.btn_ref_remove.clicked.connect(self._remove_ref_line)
+        r_btns.addWidget(self.btn_ref_add)
+        r_btns.addWidget(self.btn_ref_remove)
+        r_lay.addLayout(r_btns)
+
+        self.ref_list = QListWidget()
+        r_lay.addWidget(self.ref_list, 1)
+        top_cols.addWidget(g_ref, 2)
+
+        # ── Bottom Horizontal Preview Bar ────────────────────────────────
+        g_prev = QGroupBox("Preview")
+        p_lay = QVBoxLayout(g_prev)
+        p_lay.setContentsMargins(8, 6, 8, 6)
+        self.preview = _XAxisPreviewWidget()
+        p_lay.addWidget(self.preview)
+        root.addWidget(g_prev)
+
+        # ── Footer Buttons ───────────────────────────────────────────────
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        btn_cancel = QPushButton("Cancel")
+        btn_ok = QPushButton("OK")
+        btn_ok.setDefault(True)
+        btn_cancel.clicked.connect(self.reject)
+        btn_ok.clicked.connect(self.accept)
+        foot.addWidget(btn_cancel)
+        foot.addWidget(btn_ok)
+        root.addLayout(foot)
+
+    def _load_from_settings(self) -> None:
+        s = self._settings
+        self.ed_min.setText("" if s.minimum is None else f"{s.minimum:g}")
+        self.ed_max.setText("" if s.maximum is None else f"{s.maximum:g}")
+        self.chk_reverse.setChecked(s.reverse_order)
+        self.ed_inc.setText("" if s.increment is None else f"{s.increment:g}")
+        self.chk_auto_ticks.setChecked(s.auto_tick_marks)
+        self.chk_show_tick_labels.setChecked(s.show_tick_labels)
+        self.cb_orient.setCurrentText(s.label_orientation)
+        self.sp_wrap_lines.setValue(s.wrap_lines)
+        self._reload_label_table()
+        self._reload_ref_list()
+
+    def _reload_label_table(self) -> None:
+        ordered = list(self._value_order) if self._value_order else list(self._categories)
+        self.tbl_labels.setRowCount(len(ordered))
+        for i, val in enumerate(ordered):
+            v_item = QTableWidgetItem(val)
+            v_item.setFlags(v_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            l_item = QTableWidgetItem(val)
+            self.tbl_labels.setItem(i, 0, v_item)
+            self.tbl_labels.setItem(i, 1, l_item)
+
+    def _open_value_order(self) -> None:
+        dlg = JMPValueOrderDialog(self._categories, self._value_order, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._value_order = dlg.get_order()
+            self._reload_label_table()
+            self._refresh_preview()
+
+    def _parse_opt_float(self, text: str) -> float | None:
+        t = text.strip()
+        if not t:
+            return None
+        try:
+            return float(t)
+        except ValueError:
+            return None
+
+    def _reload_ref_list(self) -> None:
+        self.ref_list.clear()
+        for rl in self._ref_lines:
+            self.ref_list.addItem(QListWidgetItem(rl.display_text()))
+
+    def _add_ref_line(self) -> None:
+        v = self._parse_opt_float(self.ed_ref_val.text())
+        if v is None:
+            return
+        spec = ReferenceLineSpec(value=v, label=self.ed_ref_lbl.text().strip())
+        self._ref_lines.append(spec)
+        self._reload_ref_list()
+        self._refresh_preview()
+
+    def _remove_ref_line(self) -> None:
+        row = self.ref_list.currentRow()
+        if 0 <= row < len(self._ref_lines):
+            self._ref_lines.pop(row)
+            self._reload_ref_list()
+            self._refresh_preview()
+
+    def _refresh_preview(self) -> None:
+        self.preview.set_preview_data(self.get_settings(), self._categories, self._default_min, self._default_max)
+
+    def get_settings(self) -> AxisSettings:
+        s = self._settings
+        show_lbl = self.chk_show_tick_labels.isChecked()
+        return AxisSettings(
+            scale_type=s.scale_type,
+            fmt=s.fmt,
+            width=s.width,
+            dec=s.dec,
+            thousands_sep=s.thousands_sep,
+            minimum=self._parse_opt_float(self.ed_min.text()),
+            maximum=self._parse_opt_float(self.ed_max.text()),
+            reverse_order=self.chk_reverse.isChecked(),
+            increment=self._parse_opt_float(self.ed_inc.text()),
+            minor_ticks=s.minor_ticks,
+            tick_offset=s.tick_offset,
+            auto_font_size=s.auto_font_size,
+            auto_tick_marks=self.chk_auto_ticks.isChecked(),
+            major_ticks=s.major_ticks,
+            major_grid=s.major_grid,
+            major_grid_color=s.major_grid_color,
+            major_labels=show_lbl,
+            minor_ticks_show=s.minor_ticks_show,
+            minor_grid=s.minor_grid,
+            minor_grid_color=s.minor_grid_color,
+            minor_labels=s.minor_labels,
+            ticks_inside=s.ticks_inside,
+            label_orientation=self.cb_orient.currentText(),
+            ref_lines=[ReferenceLineSpec(**vars(r)) for r in self._ref_lines],
+            value_order=list(self._value_order),
+            show_tick_labels=show_lbl,
+            wrap_lines=int(self.sp_wrap_lines.value()),
         )

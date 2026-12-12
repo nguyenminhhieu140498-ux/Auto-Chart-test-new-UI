@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
+    QCursor,
     QFont,
     QIcon,
     QLinearGradient,
@@ -275,12 +276,185 @@ def make_toolbar_icon(tool_name: str, size: int = 20) -> QIcon:
             )
         )
 
+    elif tool_name == "Reset View":
+        # Circular reset / home-view arrow
+        p.setPen(QPen(blue, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(3.5, 3.5, 13.0, 13.0), 40 * 16, 285 * 16)
+        p.setBrush(blue)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(16.8, 3.8), QPointF(12.4, 4.3), QPointF(15.8, 8.2)]))
+
     else:
         p.setPen(QPen(dark, 1.4))
         p.drawRect(QRectF(4.0, 4.0, 12.0, 12.0))
 
     p.end()
     return QIcon(pm)
+
+
+def make_tool_cursor(tool_name: str) -> QCursor:
+    """Return a crisp custom QCursor matching the active JMP toolbar tool."""
+    if tool_name == "Arrow":
+        return QCursor(Qt.CursorShape.ArrowCursor)
+
+    size = 24
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    dark = QColor("#1f2937")
+    white = QColor("#ffffff")
+    blue = QColor("#2563eb")
+    red = QColor("#dc2626")
+    hot_x, hot_y = 4, 4
+
+    if tool_name == "Help":
+        # Small pointer + blue ? badge
+        p.setBrush(dark)
+        p.setPen(QPen(white, 0.9))
+        p.drawPolygon(QPolygonF([QPointF(2.0, 2.0), QPointF(2.0, 13.0), QPointF(5.0, 10.2), QPointF(8.0, 14.0), QPointF(9.5, 13.0), QPointF(6.8, 9.2), QPointF(10.5, 9.2)]))
+        p.setBrush(QColor("#eff6ff"))
+        p.setPen(QPen(blue, 1.3))
+        p.drawEllipse(QRectF(10.5, 10.5, 11.5, 11.5))
+        p.setFont(QFont("Arial", 8, QFont.Weight.Bold))
+        p.setPen(blue)
+        p.drawText(QRectF(10.5, 10.5, 11.5, 11.5), Qt.AlignmentFlag.AlignCenter, "?")
+        hot_x, hot_y = 2, 2
+
+    elif tool_name == "Selection":
+        # Thick JMP cross selection cursor
+        p.setBrush(white)
+        p.setPen(QPen(dark, 1.3))
+        poly = QPolygonF(
+            [
+                QPointF(10.0, 3.0), QPointF(14.0, 3.0), QPointF(14.0, 10.0),
+                QPointF(21.0, 10.0), QPointF(21.0, 14.0), QPointF(14.0, 14.0),
+                QPointF(14.0, 21.0), QPointF(10.0, 21.0), QPointF(10.0, 14.0),
+                QPointF(3.0, 14.0), QPointF(3.0, 10.0), QPointF(10.0, 10.0),
+            ]
+        )
+        p.drawPolygon(poly)
+        hot_x, hot_y = 12, 12
+
+    elif tool_name == "Scroller":
+        p.setPen(QPen(white, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(12.0, 3.5), QPointF(12.0, 20.5))
+        p.drawLine(QPointF(3.5, 12.0), QPointF(20.5, 12.0))
+        p.setPen(QPen(dark, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(12.0, 3.5), QPointF(12.0, 20.5))
+        p.drawLine(QPointF(3.5, 12.0), QPointF(20.5, 12.0))
+        p.setBrush(dark)
+        p.setPen(QPen(white, 0.7))
+        p.drawPolygon(QPolygonF([QPointF(12.0, 1.5), QPointF(9.0, 5.5), QPointF(15.0, 5.5)]))
+        p.drawPolygon(QPolygonF([QPointF(12.0, 22.5), QPointF(9.0, 18.5), QPointF(15.0, 18.5)]))
+        p.drawPolygon(QPolygonF([QPointF(1.5, 12.0), QPointF(5.5, 9.0), QPointF(5.5, 15.0)]))
+        p.drawPolygon(QPolygonF([QPointF(22.5, 12.0), QPointF(18.5, 9.0), QPointF(18.5, 15.0)]))
+        hot_x, hot_y = 12, 12
+
+    elif tool_name == "Grabber":
+        p.setBrush(QColor("#fef3c7"))
+        p.setPen(QPen(dark, 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        path = QPainterPath()
+        path.moveTo(7.5, 13.0)
+        path.lineTo(7.5, 6.5)
+        path.quadTo(7.5, 5.2, 8.7, 5.2)
+        path.quadTo(9.9, 5.2, 9.9, 6.5)
+        path.lineTo(9.9, 10.8)
+        path.lineTo(9.9, 4.8)
+        path.quadTo(9.9, 3.5, 11.2, 3.5)
+        path.quadTo(12.4, 3.5, 12.4, 4.8)
+        path.lineTo(12.4, 10.6)
+        path.lineTo(12.4, 5.4)
+        path.quadTo(12.4, 4.1, 13.7, 4.1)
+        path.quadTo(14.9, 4.1, 14.9, 5.4)
+        path.lineTo(14.9, 11.0)
+        path.lineTo(14.9, 7.2)
+        path.quadTo(14.9, 6.0, 16.1, 6.0)
+        path.quadTo(17.3, 6.0, 17.3, 7.2)
+        path.lineTo(17.3, 15.0)
+        path.quadTo(17.3, 19.8, 12.8, 20.5)
+        path.lineTo(8.8, 20.5)
+        path.quadTo(6.6, 19.8, 5.0, 16.2)
+        path.lineTo(4.0, 13.8)
+        path.quadTo(3.8, 12.5, 5.0, 12.2)
+        path.quadTo(6.2, 12.0, 7.5, 13.8)
+        p.drawPath(path)
+        hot_x, hot_y = 12, 12
+
+    elif tool_name == "Brush":
+        p.setBrush(QColor("#d97706"))
+        p.setPen(QPen(dark, 1.1))
+        p.drawPolygon(QPolygonF([QPointF(17.5, 2.5), QPointF(21.0, 6.0), QPointF(12.0, 15.0), QPointF(8.5, 11.5)]))
+        p.setBrush(QColor("#9ca3af"))
+        p.drawPolygon(QPolygonF([QPointF(8.5, 11.5), QPointF(12.0, 15.0), QPointF(10.0, 17.0), QPointF(6.5, 13.5)]))
+        p.setBrush(red)
+        p.setPen(QPen(QColor("#991b1b"), 1.0))
+        p.drawPolygon(QPolygonF([QPointF(6.5, 13.5), QPointF(10.0, 17.0), QPointF(5.5, 20.8), QPointF(2.8, 20.2), QPointF(4.0, 16.8)]))
+        hot_x, hot_y = 3, 20
+
+    elif tool_name == "Lasso":
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(white, 2.6))
+        p.drawEllipse(QRectF(4.0, 3.5, 15.5, 11.0))
+        p.setPen(QPen(dark, 1.5))
+        p.drawEllipse(QRectF(4.0, 3.5, 15.5, 11.0))
+        p.setBrush(dark)
+        p.drawEllipse(QRectF(9.5, 13.2, 3.0, 3.0))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        path = QPainterPath()
+        path.moveTo(11.0, 14.8)
+        path.cubicTo(11.0, 18.8, 16.2, 18.8, 19.0, 21.2)
+        p.drawPath(path)
+        hot_x, hot_y = 11, 14
+
+    elif tool_name == "Magnifier":
+        p.setBrush(QColor(219, 234, 254, 180))
+        p.setPen(QPen(dark, 1.7))
+        p.drawEllipse(QRectF(3.0, 3.0, 12.2, 12.2))
+        p.setPen(QPen(dark, 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(13.6, 13.6), QPointF(20.5, 20.5))
+        p.setPen(QPen(blue, 1.4))
+        p.drawLine(QPointF(9.1, 6.4), QPointF(9.1, 11.8))
+        p.drawLine(QPointF(6.4, 9.1), QPointF(11.8, 9.1))
+        hot_x, hot_y = 9, 9
+
+    elif tool_name == "Crosshair":
+        p.setPen(QPen(white, 2.4))
+        p.drawLine(QPointF(12.0, 2.0), QPointF(12.0, 22.0))
+        p.drawLine(QPointF(2.0, 12.0), QPointF(22.0, 12.0))
+        p.setPen(QPen(dark, 1.2))
+        p.drawLine(QPointF(12.0, 2.0), QPointF(12.0, 22.0))
+        p.drawLine(QPointF(2.0, 12.0), QPointF(22.0, 12.0))
+        p.setPen(QPen(blue, 1.4))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QRectF(6.5, 6.5, 11.0, 11.0))
+        p.setBrush(red)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QRectF(10.5, 10.5, 3.0, 3.0))
+        hot_x, hot_y = 12, 12
+
+    elif tool_name == "Ruler":
+        p.save()
+        p.translate(12.0, 12.0)
+        p.rotate(-38.0)
+        p.setBrush(QColor("#60a5fa"))
+        p.setPen(QPen(QColor("#1e3a8a"), 1.1))
+        p.drawRect(QRectF(-9.5, -3.5, 19.0, 7.0))
+        p.setPen(QPen(white, 1.0))
+        for tx in (-6.5, -3.0, 0.5, 4.0, 7.0):
+            h = 3.0 if tx in (-6.5, 0.5, 7.0) else 1.8
+            p.drawLine(QPointF(tx, -3.5), QPointF(tx, -3.5 + h))
+        p.restore()
+        hot_x, hot_y = 4, 18
+
+    else:
+        p.end()
+        return QCursor(Qt.CursorShape.ArrowCursor)
+
+    p.end()
+    return QCursor(pm, hot_x, hot_y)
 
 
 def _draw_l_axes(p: QPainter) -> None:

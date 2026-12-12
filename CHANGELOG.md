@@ -3,6 +3,13 @@
 All notable changes to **Auto Chart - test new UI** are documented here.
 Each update increments `APP_VERSION` in `version.py` and tags the release (`vX.Y.Z`).
 
+## v2.7.0 — 2026-12-12
+### Spec Limits Excel Paste/Filter, Tabulate, Local Filter Search & Tool Cursors
+- **Upgraded `SpecLimitsDialog` (`jmp_data_table.py`):** Added `Ctrl/Cmd+C` copy and `Ctrl/Cmd+V` rectangular multi-cell paste (Excel TSV or internal cells), plus an Excel-style header filter bar (`Search` box, `All / Missing Spec / Has Spec` filter, and `Apply to Filtered` quick action).
+- **Data Table `Tabulate` & Close Prompt (`jmp_data_table.py`):** Added **Tabulate** toolbar button opening `JMPTabulateWindow`, and `closeEvent` prompting `Save` (Excel `.xlsx` / CSV `.csv`), `Don't Save`, or `Cancel` (skipped in offscreen/suppressed mode).
+- **Local Data Filter Value Search (`jmp_local_filter.py`):** Added a live `"Search values..."` `QLineEdit` inside every filter card right above the value toggle buttons.
+- **Toolbar Icons & Custom Tool Cursors (`jmp_icons.py`):** Added `"Reset View"` to `make_toolbar_icon` and `make_tool_cursor(tool_name)` returning custom `QCursor` shapes for all interactive tools (`Arrow`, `Help`, `Selection`, `Scroller`, `Grabber`, `Brush`, `Lasso`, `Magnifier`, `Crosshair`, `Ruler`).
+
 ## v2.6.0 — 2026-12-12
 ### JMP Graph Builder Polish, 12-Icon Toolbar & Local Data Filter
 - **JMP Typography & Non-Overlapping X Labels:** Refined Graph Builder typography and adaptive X-axis label layout so dense factor labels remain crisp and non-overlapping.

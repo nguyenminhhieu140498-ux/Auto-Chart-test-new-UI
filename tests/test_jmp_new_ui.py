@@ -476,3 +476,175 @@ def test_graph_builder_v26_undo_facets_combo_filter_and_axis_drag(qapp):
     gb._axis_drag = None
 
     gb.close()
+
+
+def test_v27_clickable_legend_cursors_reset_view_and_caption_decimals(qapp):
+    from PySide6.QtGui import QCursor
+    from jmp_icons import make_tool_cursor
+
+    model = JMPDataTableModel(df=_sample_df(), name="Wide", specs_by_col=_sample_specs(), sn_column="SN")
+    stacked = stack_dataframe(model, ["Gap_Top", "Gap_Bot"], keep_non_stacked="all", eliminate_missing=True)
+    gb = JMPGraphBuilderWindow(stacked)
+    gb.show()
+    gb.set_zones({"X": "Label", "Y": "Data", "Overlay": "Vendor"})
+    gb.set_active_elements(["Box Plot", "Caption Box (Per Factor)"])
+    gb.render_graph()
+    qapp.processEvents()
+
+    # 1. Clickable Legend: clicking VendorA selects only VendorA rows; clicking again toggles off
+    expected_va = set(stacked.df.index[stacked.df["Vendor"] == "VendorA"].tolist())
+    assert expected_va
+    gb._on_legend_item_clicked("VendorA", "Vendor")
+    qapp.processEvents()
+    assert stacked.selected_rows == expected_va
+
+    gb._on_legend_item_clicked("VendorA", "Vendor")
+    qapp.processEvents()
+    assert stacked.selected_rows == set()
+
+    # 2. Custom tool cursors + reset_view() resetting axis settings & selection
+    for mode in ("Arrow", "Help", "Selection", "Scroller", "Grabber", "Brush", "Lasso", "Magnifier", "Crosshair", "Ruler"):
+        cur = make_tool_cursor(mode)
+        assert isinstance(cur, QCursor)
+
+    gb._on_legend_item_clicked("VendorB", "Vendor")
+    gb._y_axis_settings.minimum = -1.0
+    gb._y_axis_settings.maximum = 5.0
+    gb._y_axis_settings.reverse_order = True
+    gb.reset_view()
+    qapp.processEvents()
+    assert stacked.selected_rows == set()
+    assert gb._y_axis_settings.reverse_order is False
+    assert gb._x_axis_settings.minimum is None
+    assert gb._x_axis_settings.maximum is None
+
+    # 3. Caption Box sp_caption_dec formatting per-factor values cleanly
+    gb.cb_caption_fmt.setCurrentText("Fixed Dec")
+    gb.chk_caption_per_factor.setChecked(True)
+    gb.sp_caption_dec.setValue(4)
+    gb.render_graph()
+    qapp.processEvents()
+    ax = gb.figure.axes[0]
+    texts = [t.get_text() for t in ax.texts]
+    assert any("." in txt and len(txt.split(".")[-1].strip()) == 4 for txt in texts)
+
+    # 4. Classic-style USL / Nominal / LSL lines & labels rendered from model.specs_by_col
+    assert any("USL (" in txt for txt in texts)
+    assert any("Nominal (" in txt for txt in texts)
+    assert any("LSL (" in txt for txt in texts)
+
+    gb.close()
+
+
+def test_v27_xaxis_value_order_applied_in_render(qapp):
+    from jmp_axis_dialog import JMPValueOrderDialog, JMPXAxisSettingsDialog
+
+    model = JMPDataTableModel(df=_sample_df(), name="Wide", specs_by_col=_sample_specs(), sn_column="SN")
+    stacked = stack_dataframe(model, ["Gap_Top", "Gap_Bot"], keep_non_stacked="all", eliminate_missing=True)
+
+    # JMPValueOrderDialog reverse & custom order
+    vo_dlg = JMPValueOrderDialog(["Gap_Top", "Gap_Bot"])
+    vo_dlg.chk_custom.setChecked(True)
+    vo_dlg._reverse_order()
+    assert vo_dlg.get_order() == ["Gap_Bot", "Gap_Top"]
+
+    # JMPXAxisSettingsDialog preserves custom value_order
+    x_dlg = JMPXAxisSettingsDialog(categories=["Gap_Top", "Gap_Bot"])
+    x_dlg._value_order = ["Gap_Bot", "Gap_Top"]
+    x_settings = x_dlg.get_settings()
+    assert x_settings.value_order == ["Gap_Bot", "Gap_Top"]
+
+    gb = JMPGraphBuilderWindow(stacked)
+    gb.show()
+    gb.set_zones({"X": "Label", "Y": "Data"})
+    gb._x_axis_settings = x_settings
+    gb.render_graph()
+    qapp.processEvents()
+
+    ax = gb.figure.axes[0]
+    tick_labels = [t.get_text() for t in ax.get_xticklabels()]
+    assert tick_labels == ["Gap_Bot", "Gap_Top"]
+    gb.close()
+
+
+def test_v27_spec_limits_copy_paste_filter_and_local_search(qapp):
+    from PySide6.QtWidgets import QTableWidgetSelectionRange
+    from jmp_data_table import SpecLimitsDialog
+    from jmp_local_filter import JMPLocalDataFilterPanel
+
+    model = JMPDataTableModel(
+        df=_sample_df(),
+        name="Wide",
+        specs_by_col={"Gap_Top": {"LSL": 0.02, "Target": 0.10, "USL": 0.20}},
+        sn_column="SN",
+    )
+
+    # SpecLimitsDialog: filter + _apply_to_filtered + rectangular copy/paste
+    dlg = SpecLimitsDialog(model)
+    dlg.show()
+    qapp.processEvents()
+
+    dlg.combo_filter.setCurrentText("Missing Spec")
+    qapp.processEvents()
+    # Gap_Top (row 0) has spec -> hidden; Gap_Bot (row 1) missing -> visible
+    assert dlg.table.isRowHidden(0)
+    assert not dlg.table.isRowHidden(1)
+
+    dlg.edit_quick_lsl.setText("0.01")
+    dlg.edit_quick_target.setText("0.06")
+    dlg.edit_quick_usl.setText("0.15")
+    dlg._apply_to_filtered()
+    assert dlg.table.item(1, 1).text() == "0.01"
+    assert dlg.table.item(1, 3).text() == "0.15"
+
+    # Reset filter, test search & copy/paste
+    dlg.combo_filter.setCurrentText("All")
+    dlg.edit_search.setText("Gap_Top")
+    qapp.processEvents()
+    assert not dlg.table.isRowHidden(0)
+    assert dlg.table.isRowHidden(1)
+
+    dlg.edit_search.clear()
+    dlg.table.setRangeSelected(QTableWidgetSelectionRange(0, 1, 0, 3), True)
+    dlg.copy_selection()
+    assert QApplication.clipboard().text() == "0.02\t0.1\t0.2"
+
+    dlg.table.setCurrentCell(1, 1)
+    dlg.paste_selection("0.03\t0.11\t0.25")
+    assert dlg.table.item(1, 1).text() == "0.03"
+    assert dlg.table.item(1, 2).text() == "0.11"
+    assert dlg.table.item(1, 3).text() == "0.25"
+    dlg.close()
+
+    # JMPLocalDataFilterPanel inner _val_search filtering value buttons
+    panel = JMPLocalDataFilterPanel(model)
+    panel.add_filter_column("Vendor")
+    card = panel._cards[0]
+    assert card._val_search is not None
+    card._val_search.setText("VendorB")
+    qapp.processEvents()
+    vis_map = {b.text(): not b.isHidden() for b in card._value_buttons}
+    assert vis_map == {"VendorA": False, "VendorB": True}
+
+
+def test_v27_tabulate_window_vendor_commonality_preset(qapp):
+    from jmp_tabulate import JMPTabulateWindow
+
+    model = JMPDataTableModel(df=_sample_df(), name="Wide", specs_by_col=_sample_specs(), sn_column="SN")
+    win = JMPTabulateWindow(model)
+    win.show()
+    qapp.processEvents()
+
+    win.apply_vendor_commonality_preset()
+    qapp.processEvents()
+
+    assert win.row_drop_zone.entries() == [("col", "Vendor"), ("col", "Config")]
+    assert win.col_drop_zone.entries() == [
+        ("stat", "N"),
+        ("stat", "Fail"),
+        ("stat", "Yield %"),
+        ("stat", "% of Total"),
+    ]
+    assert win.result_table.rowCount() >= 2
+    assert win.result_table.columnCount() >= 4
+    win.close()

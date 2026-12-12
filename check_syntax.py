@@ -20,6 +20,7 @@ MODULES = (
     "jmp_data_table.py",
     "jmp_stack_dialog.py",
     "jmp_graph_builder.py",
+    "jmp_tabulate.py",
     "jmp_launcher.py",
     "topsub_comparison_window.py",
     "flatness_heatmap.py",

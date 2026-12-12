@@ -46,6 +46,7 @@ class _FilterCard(QFrame):
         self.join_op = "OR" if str(join_op).upper() == "OR" else "AND"
         self._collapsed = False
         self._value_buttons: list[QPushButton] = []
+        self._val_search: QLineEdit | None = None
         self._min_spin: QDoubleSpinBox | None = None
         self._max_spin: QDoubleSpinBox | None = None
         self._range_modified = False
@@ -161,6 +162,13 @@ class _FilterCard(QFrame):
         else:
             unique_vals = sorted({str(v) for v in series.dropna()})
             display_vals = unique_vals[:60]
+
+            self._val_search = QLineEdit()
+            self._val_search.setPlaceholderText("Search values...")
+            self._val_search.setClearButtonEnabled(True)
+            self._val_search.textChanged.connect(self._filter_value_buttons)
+            body_layout.addWidget(self._val_search)
+
             grid = QGridLayout()
             grid.setContentsMargins(0, 0, 0, 0)
             grid.setSpacing(3)
@@ -198,6 +206,11 @@ class _FilterCard(QFrame):
     def _on_range_changed(self) -> None:
         self._range_modified = True
         self.changed.emit()
+
+    def _filter_value_buttons(self, text: str) -> None:
+        query = text.strip().lower()
+        for btn in self._value_buttons:
+            btn.setVisible(not query or query in btn.text().lower())
 
     def card_mask(self, df: pd.DataFrame) -> pd.Series:
         """Compute boolean mask for this card against df."""

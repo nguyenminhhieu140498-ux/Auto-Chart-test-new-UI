@@ -54,7 +54,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "mode_vendor_map": {
         "en": "Map by Vendors",
         "zh": "按供应商分析",
-        "vi": "Map out by Vendors",
+        "vi": "Phân tích theo Vendor",
     },
     "mode_topsub_fatp": {
         "en": "Top Sub vs FATP",
@@ -507,7 +507,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "fail_sn_title": {
         "en": "Fail SN List",
         "zh": "超规序列号列表 (Fail SN)",
-        "vi": "Danh sách SN lỗi (Fail SN)",
+        "vi": "Danh sách Fail SN",
     },
     "fail_sn_hint": {
         "en": "Select row(s) to overlay specific Fail SNs on the Pass baseline",
@@ -965,12 +965,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "jmp_per_factor": {
         "en": "Per Factor",
         "zh": "各点均值",
-        "vi": "Per Factor",
+        "vi": "Theo từng điểm",
     },
     "jmp_hl_units_label": {
         "en": "Highlight Unit SN:",
         "zh": "高亮 Unit SN:",
-        "vi": "Highlight Unit SN:",
+        "vi": "Nổi bật Unit SN:",
     },
     "jmp_hl_search_ph": {
         "en": "Search or enter SN(s), comma-separated...",
@@ -980,17 +980,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "jmp_hl_apply": {
         "en": "Highlight",
         "zh": "高亮",
-        "vi": "Highlight",
+        "vi": "Nổi bật",
     },
     "jmp_hl_all": {
         "en": "All",
         "zh": "全选",
-        "vi": "All",
+        "vi": "Tất cả",
     },
     "jmp_hl_none": {
         "en": "None",
         "zh": "清空",
-        "vi": "None",
+        "vi": "Bỏ chọn",
     },
     "fail_search_ph": {
         "en": "Search / enter Fail SN(s)...",
@@ -1000,12 +1000,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "btn_show_all_fail": {
         "en": "Show All",
         "zh": "全部显示",
-        "vi": "Show All",
+        "vi": "Hiện tất cả",
     },
     "btn_clear_fail_none": {
         "en": "None",
         "zh": "清空",
-        "vi": "None",
+        "vi": "Bỏ chọn",
     },
     "status_auto_filled_single": {
         "en": "Auto-filled Single Spec from sheet limits (USL={usl}, Target={target}, LSL={lsl}).",
@@ -1156,6 +1156,131 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Build the heatmap first before exporting.",
         "zh": "请先生成热力图后再导出。",
         "vi": "Vui lòng vẽ heatmap trước khi xuất.",
+    },
+    "status_saved_report": {
+        "en": "Report saved: {path}",
+        "zh": "报告已保存：{path}",
+        "vi": "Đã lưu báo cáo: {path}",
+    },
+    "bm_sheet_lbl": {
+        "en": "Build Matrix — Sheet",
+        "zh": "Build Matrix — 工作表",
+        "vi": "Build Matrix — Sheet",
+    },
+    "bm_mode_lbl": {
+        "en": "Build Matrix — Mode",
+        "zh": "Build Matrix — 解析模式",
+        "vi": "Build Matrix — Chế độ",
+    },
+    "bm_table1": {
+        "en": "Table 1 — Summary / Notes",
+        "zh": "表 1 — 摘要 / 备注",
+        "vi": "Bảng 1 — Tóm tắt / Ghi chú",
+    },
+    "bm_table2": {
+        "en": "Table 2 — Detailed BOM (Component → Vendor)",
+        "zh": "表 2 — BOM 明细 (物料 → 供应商)",
+        "vi": "Bảng 2 — BOM chi tiết (Linh kiện → Vendor)",
+    },
+    "bm_structure_fmt": {
+        "en": "Sheet '{sheet}' | Table 1: {t1} attr rows × {cfg} configs | Table 2: {t2} components × {cfg} configs",
+        "zh": "工作表「{sheet}」| 表 1: {t1} 属性行 × {cfg} Config | 表 2: {t2} 物料 × {cfg} Config",
+        "vi": "Sheet «{sheet}» | Bảng 1: {t1} dòng × {cfg} config | Bảng 2: {t2} linh kiện × {cfg} config",
+    },
+    "bm_export_mapped": {
+        "en": "Export Mapped Excel (.xlsx)",
+        "zh": "导出已映射 Excel (.xlsx)",
+        "vi": "Xuất Excel đã ghép (.xlsx)",
+    },
+    "meas_filter_cols_ph": {
+        "en": "Filter measurement columns…",
+        "zh": "搜索量测列…",
+        "vi": "Lọc cột dữ liệu đo…",
+    },
+    "map_filter_cols_ph": {
+        "en": "Filter mapping columns…",
+        "zh": "搜索映射表列…",
+        "vi": "Lọc cột file Mapping…",
+    },
+    "bm_filter_config_ph": {
+        "en": "Filter config columns…",
+        "zh": "搜索 Config 列…",
+        "vi": "Lọc cột Config…",
+    },
+    "sheet_label": {
+        "en": "Sheet:",
+        "zh": "工作表：",
+        "vi": "Chọn Sheet:",
+    },
+    "err_load_bm_first": {
+        "en": "Load measurement/mapping data and Build Matrix first.",
+        "zh": "请先加载量测/映射数据与 Build Matrix。",
+        "vi": "Vui lòng tải dữ liệu đo/Mapping và Build Matrix trước.",
+    },
+    "status_exported_mapped": {
+        "en": "Exported mapped Excel ({rows:,} rows) → {name}",
+        "zh": "已导出映射 Excel ({rows:,} 行) → {name}",
+        "vi": "Đã xuất Excel đã ghép ({rows:,} dòng) → {name}",
+    },
+    "status_loading_file": {
+        "en": "Loading workbook '{name}'…",
+        "zh": "正在加载工作簿「{name}」…",
+        "vi": "Đang tải file «{name}»…",
+    },
+    "status_computing": {
+        "en": "Computing specifications & filters…",
+        "zh": "正在计算规格与筛选条件…",
+        "vi": "Đang tính toán giới hạn Spec & bộ lọc…",
+    },
+    "status_calculating": {
+        "en": "Calculating statistics & commonality…",
+        "zh": "正在计算统计数据与良率…",
+        "vi": "Đang tính thống kê & tỉ lệ Pass/Fail…",
+    },
+    "status_rendering": {
+        "en": "Rendering high-DPI charts…",
+        "zh": "正在渲染高分辨率图表…",
+        "vi": "Đang vẽ biểu đồ độ phân giải cao…",
+    },
+    "opt_yaxis_group": {
+        "en": "Y-Axis",
+        "zh": "Y 轴设置",
+        "vi": "Trục Y",
+    },
+    "opt_colors_group": {
+        "en": "Colors",
+        "zh": "颜色设置",
+        "vi": "Màu sắc",
+    },
+    "opt_auto_ph": {
+        "en": "Auto",
+        "zh": "自动",
+        "vi": "Tự động",
+    },
+    "opt_invalid_axis": {
+        "en": "Invalid axis setting: enter finite numbers (Y Min < Y Max, Y Step > 0).",
+        "zh": "Y 轴参数无效：请输入有效数字（Y 下限 < Y 上限，步长 > 0）。",
+        "vi": "Thông số trục Y không hợp lệ: nhập số hợp lệ (Y Min < Y Max, Bước Y > 0).",
+    },
+    "tour_back": {
+        "en": "← Back",
+        "zh": "← 上一步",
+        "vi": "← Quay lại",
+    },
+    "tour_next": {
+        "en": "Next →",
+        "zh": "下一步 →",
+        "vi": "Tiếp theo →",
+    },
+    "tour_done": {
+        "en": "Done",
+        "zh": "完成",
+        "vi": "Hoàn tất",
+    },
+    "tour_step_fmt": {
+        "en": "Step {idx} of {total}: {title}",
+        "zh": "第 {idx} / {total} 步：{title}",
+        "vi": "Bước {idx} / {total}: {title}",
     },
 }
 

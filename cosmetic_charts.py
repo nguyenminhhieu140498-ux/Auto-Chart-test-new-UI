@@ -54,7 +54,11 @@ GROUP_HINTS = ("vendor", "supplier", "manufacturer", "maker")
 SPEC_COLUMNS = ["Start Point", "End Point", "USL", "Target", "LSL"]
 
 _LIMIT_ROW_PATTERN = re.compile(
-    r"^(usl|lsl|upper\s*limit|lower\s*limit|nominal|target)(\s*\([^)]*\))?$",
+    r"^(usl|lsl|upper\s*limit|lower\s*limit|nominal|target)(\s*\([^)]*\)|\s*-+>)?$",
+    re.IGNORECASE,
+)
+_INSIGHT_META_ROW_PATTERN = re.compile(
+    r"^(display\s*name|pdca\s*priority|measurement\s*unit)(\s*-+>)?$",
     re.IGNORECASE,
 )
 _LAST_FONT_LANG: str | None = None
@@ -108,6 +112,47 @@ def _highlight_color_for_sn(sn: str, hl_list: list[str], opts: ChartStyleOptions
     except ValueError:
         idx = 0
     return opts.highlight_color if idx == 0 else _MULTI_HIGHLIGHT_PALETTE[idx % len(_MULTI_HIGHLIGHT_PALETTE)]
+
+
+def _finite_1d(array) -> np.ndarray:
+    arr = np.asarray(array, dtype=float)
+    return arr[np.isfinite(arr)]
+
+
+def _finite_col_means(values_or_arr) -> np.ndarray:
+    arr = np.asarray(values_or_arr, dtype=float)
+    if arr.ndim == 1:
+        fin = arr[np.isfinite(arr)]
+        return np.array([float(np.mean(fin)) if fin.size else np.nan], dtype=float)
+    if arr.shape[0] == 0:
+        return np.full(arr.shape[1], np.nan, dtype=float)
+    out = np.full(arr.shape[1], np.nan, dtype=float)
+    for j in range(arr.shape[1]):
+        col = arr[:, j]
+        fin = col[np.isfinite(col)]
+        if fin.size:
+            out[j] = float(np.mean(fin))
+    return out
+
+
+def _has_caption_box(opts: ChartStyleOptions | None) -> bool:
+    if opts is None or not opts.caption_stats:
+        return False
+    return any(s != "Per Factor" for s in opts.caption_stats)
+
+
+def _panel_title_pad(opts: ChartStyleOptions | None, default_pad: float = 10.0) -> float:
+    return max(22.0, default_pad + 12.0) if _has_caption_box(opts) else default_pad
+
+
+def _per_factor_strip_bottom(n_rows: int, n_pts: int, n_cols_grid: int = 1, decimals: int = 2) -> float:
+    if n_rows <= 0:
+        return 1.0
+    dec = max(0, min(6, int(decimals)))
+    dense = (n_pts * (dec + 3)) > (75 / max(1.0, n_cols_grid * 0.85))
+    row_step = (0.105 if n_rows <= 2 else min(0.095, 0.28 / n_rows)) if dense else (0.048 if n_rows <= 3 else min(0.045, 0.16 / n_rows))
+    extra = 0.14 if dense else 0.07
+    return max(0.25, 0.985 - (n_rows - 1) * row_step - extra)
 
 
 def _draw_top_per_factor_means(
@@ -203,14 +248,14 @@ def _theme_colors(theme: str = "light") -> dict[str, str]:
         }
     return {
         "fig_bg": "#ffffff",
-        "ax_bg": "#fbfdff",
-        "text": "#0f172a",
-        "muted": "#334155",
-        "grid": "#cbd5e1",
-        "spine": "#94a3b8",
+        "ax_bg": "#ffffff",
+        "text": "#111827",
+        "muted": "#374151",
+        "grid": "#e5e7eb",
+        "spine": "#4b5563",
         "legend_bg": "#ffffff",
-        "legend_edge": "#e2e8f0",
-        "caption_bg": "#ffffff",
+        "legend_edge": "#cbd5e1",
+        "caption_bg": "#f8fafc",
         "caption_edge": "#cbd5e1",
     }
 
@@ -229,10 +274,14 @@ def _apply_axis_style(
     tc = _theme_colors(opts.theme)
     ax.set_facecolor(tc["ax_bg"])
     ax.tick_params(axis="both", colors=tc["muted"], which="both")
-    for spine_name in ("bottom", "left"):
+    for spine_name in ("top", "bottom", "left", "right"):
         if spine_name in ax.spines:
+            ax.spines[spine_name].set_visible(True)
             ax.spines[spine_name].set_color(tc["spine"])
-    ax.grid(True, color=tc["grid"], alpha=0.35 if opts.theme == "dark" else 0.45, linewidth=0.6)
+            ax.spines[spine_name].set_linewidth(0.85)
+    ax.set_axisbelow(True)
+    ax.yaxis.grid(True, color=tc["grid"], alpha=0.35 if opts.theme == "dark" else 0.85, linewidth=0.65)
+    ax.xaxis.grid(False)
 
     if apply_limits:
         if opts.y_min is not None or opts.y_max is not None:
@@ -280,18 +329,18 @@ def _apply_axis_style(
                 parts.append(f"Fail: {pct:.1f}%")
         if parts:
             ax.text(
-                0.01, 1.015, "   |   ".join(parts),
+                0.005, 1.012, "   |   ".join(parts),
                 transform=ax.transAxes,
                 ha="left", va="bottom",
-                fontsize=7.6,
+                fontsize=7.3,
                 fontweight="bold",
                 color=tc["text"],
                 zorder=9,
                 bbox=dict(
-                    boxstyle="round,pad=0.22",
+                    boxstyle="round,pad=0.20",
                     facecolor=tc["caption_bg"],
                     edgecolor=tc["caption_edge"],
-                    alpha=0.92,
+                    alpha=0.95,
                     linewidth=0.7,
                 ),
             )
@@ -446,9 +495,9 @@ def configure_matplotlib_fonts(lang: str = DEFAULT_LANGUAGE) -> list[str]:
     plt.rcParams["font.family"] = "sans-serif"
     plt.rcParams["font.sans-serif"] = available
     plt.rcParams["axes.unicode_minus"] = False
-    plt.rcParams["axes.edgecolor"] = "#cbd5e1"
+    plt.rcParams["axes.edgecolor"] = "#4b5563"
     plt.rcParams["axes.linewidth"] = 0.85
-    plt.rcParams["grid.color"] = "#cbd5e1"
+    plt.rcParams["grid.color"] = "#e5e7eb"
     plt.rcParams["grid.linestyle"] = "-"
     _LAST_FONT_LANG = lang
     return available
@@ -544,7 +593,12 @@ def numeric_columns(data: pd.DataFrame) -> list[str]:
             if series.notna().any():
                 result.append(str(c))
         else:
-            if pd.to_numeric(series, errors="coerce").notna().any():
+            non_null = series.dropna()
+            if non_null.empty:
+                continue
+            parsed = pd.to_numeric(non_null, errors="coerce")
+            n_ok = int(parsed.notna().sum())
+            if n_ok > 0 and n_ok >= max(1, int(0.5 * len(non_null))):
                 result.append(str(c))
     return result
 
@@ -559,7 +613,7 @@ def extract_pe_limit_rows(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, 
         return frame, {}, 0
 
     key_col = detect_key_column(frame)
-    scan_limit = min(8, len(frame))
+    scan_limit = min(10, len(frame))
     limit_row_indices: list[int] = []
     limits_by_col: dict[str, dict[str, float]] = {}
 
@@ -568,6 +622,7 @@ def extract_pe_limit_rows(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, 
         if key_col and pd.notna(row[key_col]) and str(row[key_col]).strip():
             continue
         kind = None
+        is_meta_only = False
         for val in row.tolist():
             if pd.isna(val):
                 continue
@@ -582,12 +637,17 @@ def extract_pe_limit_rows(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, 
                 else:
                     kind = "Target"
                 break
+            if _INSIGHT_META_ROW_PATTERN.match(text):
+                is_meta_only = True
+                break
         if kind is not None:
             limit_row_indices.append(pos)
             for col in frame.columns:
                 num = pd.to_numeric(row[col], errors="coerce")
                 if pd.notna(num) and np.isfinite(float(num)):
                     limits_by_col.setdefault(str(col), {})[kind] = float(num)
+        elif is_meta_only:
+            limit_row_indices.append(pos)
 
     if not limit_row_indices:
         return frame, {}, 0
@@ -617,6 +677,10 @@ def build_spec_rows_from_sheet_limits(
         if usl is None and lsl is None and target is None:
             current = None
             continue
+        # Skip degenerate/placeholder limits (e.g. USL=0, LSL=0 in Apple PE/Insight exports)
+        if usl is not None and lsl is not None and usl <= lsl:
+            current = None
+            continue
         sig = (usl, target, lsl)
         if current is not None and current["_sig"] == sig:
             current["End Point"] = col
@@ -636,27 +700,43 @@ def build_spec_rows_from_sheet_limits(
 
 
 def read_measurement_sheet(path, sheet_name, *, return_limits: bool = False):
-    """Keep normal row-1 headers; otherwise locate raw header using column C in rows 1-10."""
+    """Keep normal row-1 headers; otherwise locate raw header using SN column or column C in rows 1-10."""
     standard = pd.read_excel(path, sheet_name=sheet_name, header=0)
     headers = [str(c).strip() for c in standard.columns]
     meaningful = [c for c in headers if not c.casefold().startswith("unnamed:") and c not in {"", "nan"}]
-    if len(meaningful) >= 2:
+    has_sn_in_r0 = any(_is_sn_like_column(c) for c in meaningful)
+    is_sparse_banner = len(headers) >= 6 and (len(meaningful) / max(1, len(headers))) < 0.50 and not has_sn_in_r0
+    if len(meaningful) >= 2 and not is_sparse_banner:
         standard.columns = headers
         frame = standard
     else:
-        raw = pd.read_excel(path, sheet_name=sheet_name, header=None)
+        raw = pd.read_excel(path, sheet_name=sheet_name, header=None, dtype=object)
         if raw.shape[1] < 3:
             raise ValueError("Raw measurement sheet must have a header row with data in column C.")
         header_row = next(
-            (i for i in range(min(10, len(raw))) if pd.notna(raw.iat[i, 2]) and str(raw.iat[i, 2]).strip()),
+            (
+                i
+                for i in range(min(10, len(raw)))
+                if sum(1 for v in raw.iloc[i].tolist()[:30] if pd.notna(v) and str(v).strip()) >= 2
+                and any(
+                    pd.notna(v) and _is_sn_like_column(str(v))
+                    for v in raw.iloc[i].tolist()[:20]
+                )
+            ),
             None,
         )
         if header_row is None:
+            header_row = next(
+                (i for i in range(min(10, len(raw))) if pd.notna(raw.iat[i, 2]) and str(raw.iat[i, 2]).strip()),
+                None,
+            )
+        if header_row is None:
             raise ValueError("Could not find the raw measurement header in column C within the first 10 rows.")
-        names = [
+        raw_names = [
             str(v).strip() if pd.notna(v) and str(v).strip() else f"Unnamed: {i}"
             for i, v in enumerate(raw.iloc[header_row].tolist())
         ]
+        names = _dedupe_column_names(raw_names)
         frame = raw.iloc[header_row + 1:].copy()
         frame.columns = names
         frame = frame.dropna(how="all").reset_index(drop=True)
@@ -1137,8 +1217,8 @@ def validate_spec_ranges(spec_rows, categories):
         if lo > hi:
             raise ValueError(f"Start Point must not come after End Point on the selected X-axis: {start} – {end}.")
         usl, target, lsl = (_optional_float(row.get(k)) for k in ("USL", "Target", "LSL"))
-        if usl is not None and lsl is not None and usl <= lsl:
-            raise ValueError(f"USL must be greater than LSL in range {start} – {end}.")
+        if usl is not None and lsl is not None and usl < lsl:
+            raise ValueError(f"USL must not be less than LSL in range {start} – {end}.")
         ranges.append({
             "Start Point": start,
             "End Point": end,
@@ -1162,8 +1242,8 @@ def spec_limits_for_columns(columns, mode="Single Spec", usl=None, target=None, 
     if not columns:
         return []
     if mode != "Multi Spec":
-        if usl is not None and lsl is not None and usl <= lsl:
-            raise ValueError("USL must be greater than LSL.")
+        if usl is not None and lsl is not None and usl < lsl:
+            raise ValueError("USL must not be less than LSL.")
         return [{
             "Start Point": columns[0],
             "End Point": columns[-1],
@@ -1237,9 +1317,13 @@ def _stats(array, usl=None, lsl=None):
         failed = 0
     within = float(np.std(np.diff(x), ddof=1) / np.sqrt(2)) if n > 2 else np.nan
     cp = cpk = np.nan
-    if usl is not None and lsl is not None and np.isfinite(within) and within > 0:
+    if usl is not None and lsl is not None and usl > lsl and np.isfinite(within) and within > 0:
         cp = (usl - lsl) / (6 * within)
         cpk = min((usl - mean) / (3 * within), (mean - lsl) / (3 * within))
+    pp = ppk = np.nan
+    if usl is not None and lsl is not None and usl > lsl and np.isfinite(sd) and sd > 0:
+        pp = (usl - lsl) / (6 * sd)
+        ppk = min((usl - mean) / (3 * sd), (mean - lsl) / (3 * sd))
     q1, q3 = np.percentile(x, [25, 75]) if n else (np.nan, np.nan)
     iqr = q3 - q1
     return {
@@ -1252,8 +1336,8 @@ def _stats(array, usl=None, lsl=None):
         "Range": float(np.ptp(x)) if n else np.nan,
         "Cp": cp,
         "Cpk": cpk,
-        "Pp": (usl - lsl) / (6 * sd) if usl is not None and lsl is not None and np.isfinite(sd) and sd > 0 else np.nan,
-        "Ppk": min((usl - mean) / (3 * sd), (mean - lsl) / (3 * sd)) if usl is not None and lsl is not None and np.isfinite(sd) and sd > 0 else np.nan,
+        "Pp": pp,
+        "Ppk": ppk,
         "Above USL": above,
         "Below LSL": below,
         "Pass": n - failed,
@@ -1596,14 +1680,15 @@ def _draw_specs(ax, columns, specs, *, panel_cols: int = 1, panel_rows: int = 1,
     x_min, x_max = ax.get_xlim()
     x_span = max(1e-9, x_max - x_min)
 
-    # Scale label font gently when there are many facet panels
+    # Scale label font gently when there are many facet panels or many spec runs
     density_penalty = max(panel_cols - 1, panel_rows - 1)
-    fontsize = max(6.8, 8.2 - 0.35 * density_penalty)
+    n_spec_runs = len(usl_runs) + len(lsl_runs) + len(target_runs)
+    fontsize = max(6.2, 8.2 - 0.35 * density_penalty - (0.8 if n_spec_runs > 12 else 0.0))
 
-    # Approximate label box dimensions in normalized axes coordinates (0..1)
-    # Using conservative widths so labels NEVER touch or overlap even in multi-panel layouts
-    char_w_frac = 0.0135 * (fontsize / 8.0) * (1.0 + 0.14 * max(0, panel_cols - 1))
-    box_h_frac = 0.058 * (fontsize / 8.0) * (1.0 + 0.15 * max(0, panel_rows - 1))
+    # Conservative label box dimensions in normalized axes coordinates (0..1)
+    # so badges NEVER touch or overlap even in dense multi-spec or multi-panel layouts
+    char_w_frac = 0.0155 * (fontsize / 8.0) * (1.0 + 0.14 * max(0, panel_cols - 1))
+    box_h_frac = 0.068 * (fontsize / 8.0) * (1.0 + 0.16 * max(0, panel_rows - 1))
 
     placed_boxes: list[tuple[float, float, float, float]] = []
 
@@ -1647,12 +1732,13 @@ def _draw_specs(ax, columns, specs, *, panel_cols: int = 1, panel_rows: int = 1,
             return xf - w_frac / 2, xf + w_frac / 2
 
         # Candidate vertical tiers (normalized axes fractions away from the line)
+        tier_step = max(0.072, box_h_frac + 0.008)
         if direction > 0:
-            y_tiers = [0.018, 0.088, 0.158, -0.085, 0.225]
+            y_tiers = [0.016, tier_step, 2 * tier_step, 3 * tier_step, 4 * tier_step, -tier_step, -2 * tier_step, 5 * tier_step, -3 * tier_step, 6 * tier_step]
         elif direction < 0:
-            y_tiers = [-0.018, -0.088, -0.158, 0.085, -0.225]
+            y_tiers = [-0.016, -tier_step, -2 * tier_step, -3 * tier_step, -4 * tier_step, tier_step, 2 * tier_step, -5 * tier_step, 3 * tier_step, -6 * tier_step]
         else:
-            y_tiers = [0.0, 0.068, -0.068, 0.136, -0.136]
+            y_tiers = [0.0, tier_step, -tier_step, 2 * tier_step, -2 * tier_step, 3 * tier_step, -3 * tier_step, 4 * tier_step, -4 * tier_step]
 
         chosen_x = x_frac
         chosen_y = y_frac
@@ -1677,8 +1763,8 @@ def _draw_specs(ax, columns, specs, *, panel_cols: int = 1, panel_rows: int = 1,
             if by0 < 0.01 or by1 > 0.99:
                 continue
 
-            # Try original x, then small horizontal nudges if needed
-            for dx in (0.0, 0.04, -0.04, 0.08, -0.08):
+            # Try original x, then horizontal nudges if needed
+            for dx in (0.0, 0.03, -0.03, 0.06, -0.06, 0.10, -0.10, 0.15, -0.15):
                 cand_x = x_frac + dx
                 bx0, bx1 = x_interval(cand_x, ha)
                 if bx0 < 0.008 or bx1 > 0.992:
@@ -1695,10 +1781,27 @@ def _draw_specs(ax, columns, specs, *, panel_cols: int = 1, panel_rows: int = 1,
                 break
 
         if not found:
-            # Fallback inside bounds
-            chosen_y = min(0.95, max(0.05, y_frac + (0.02 if direction >= 0 else -0.02)))
-            bx0, bx1 = x_interval(chosen_x, chosen_ha)
-            placed_boxes.append((bx0, bx1, chosen_y - box_h_frac / 2, chosen_y + box_h_frac / 2))
+            # Coarse global search near anchor to avoid collisions even in ultra-dense multi-spec plots
+            best_cand = None
+            best_dist = float("inf")
+            for cy in np.linspace(0.05, 0.95 - box_h_frac, 18):
+                for cx in np.linspace(0.02 + w_frac / 2, 0.98 - w_frac / 2, 16):
+                    bx0, bx1 = cx - w_frac / 2, cx + w_frac / 2
+                    by0, by1 = cy, cy + box_h_frac
+                    if not overlaps_any(bx0, bx1, by0, by1):
+                        dist = (cx - x_frac) ** 2 + (cy - y_frac) ** 2
+                        if dist < best_dist:
+                            best_dist = dist
+                            best_cand = (cx, cy, bx0, bx1, by0, by1)
+            if best_cand is not None:
+                chosen_x, chosen_y, bx0, bx1, by0, by1 = best_cand
+                chosen_ha = "center"
+                chosen_dir = 1
+                placed_boxes.append((bx0, bx1, by0, by1))
+            else:
+                chosen_y = min(0.95, max(0.05, y_frac + (0.02 if direction >= 0 else -0.02)))
+                bx0, bx1 = x_interval(chosen_x, chosen_ha)
+                placed_boxes.append((bx0, bx1, chosen_y - box_h_frac / 2, chosen_y + box_h_frac / 2))
 
         target_x_data = x_min + chosen_x * x_span
         target_y_data = y_min + chosen_y * y_span
@@ -1769,25 +1872,33 @@ def _draw_specs(ax, columns, specs, *, panel_cols: int = 1, panel_rows: int = 1,
         place_badge(anchor_x, run["value"], f"{run['value']:g}", target_color, direction=0, preferred_ha=pref_ha)
 
 
-def _apply_smart_xticks(ax, columns: list[str], specs: list[dict], *, rotation: int = 75):
+def _apply_smart_xticks(ax, columns: list[str], specs: list[dict], *, rotation: int = 75, panel_cols: int = 1):
     """Set readable X-axis ticks without overlapping text, preserving all spec boundaries."""
     n = len(columns)
     x = np.arange(n)
-    if n <= 45:
+    eff_n = n * max(1, panel_cols)
+    if eff_n <= 45:
         ax.set_xticks(x, columns, rotation=rotation, ha="right", fontsize=7.5)
         return
-    if n <= 85:
+    if eff_n <= 85:
         ax.set_xticks(x, columns, rotation=90, ha="center", fontsize=6.4)
         return
-    # Very dense (>85 columns): thin ticks cleanly while ALWAYS keeping spec boundaries & endpoints
-    step = max(2, int(np.ceil(n / 60)))
-    keep = set(range(0, n, step))
-    keep.add(0)
-    keep.add(n - 1)
+    # Dense columns or multi-column facet panels: thin ticks cleanly while keeping spec start boundaries & endpoints
+    target_ticks = max(14, int(52 / max(1.0, panel_cols * 0.85)))
+    step = max(2, int(np.ceil(n / target_ticks)))
+    anchors = {0, n - 1}
     for sp in specs:
-        keep.add(int(sp["start_index"]))
-        keep.add(int(sp["end_index"]))
-    indices = sorted(keep)
+        anchors.add(int(sp["start_index"]))
+    min_gap = max(2, step - 1)
+    kept: list[int] = []
+    for idx in sorted(anchors):
+        if not kept or idx - kept[-1] >= min_gap or idx == n - 1:
+            kept.append(idx)
+    kept_set = set(kept)
+    for idx in range(0, n, step):
+        if all(abs(idx - k) >= min_gap for k in kept_set):
+            kept_set.add(idx)
+    indices = sorted(kept_set)
     ax.set_xticks(indices, [columns[i] for i in indices], rotation=90, ha="center", fontsize=6.2)
 
 
@@ -1952,9 +2063,7 @@ def render_facet_chart(
         n_total_panel = len(ids)
         n_fail_panel = len(fail_ids)
         subtitle = f" (n={n_total_panel}, Fail={n_fail_panel})" if n_total_panel else " (n=0)"
-        ax.set_title(f"{panel['title']}{subtitle}", fontsize=9.2, fontweight="bold", color=tc["text"], pad=10)
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
+        ax.set_title(f"{panel['title']}{subtitle}", fontsize=9.2, fontweight="bold", color=tc["text"], pad=_panel_title_pad(opts, 10.0))
         panel_arr = values.iloc[ids].to_numpy(dtype=float) if len(ids) else np.array([], dtype=float)
         _apply_axis_style(
             ax, opts,
@@ -1964,7 +2073,7 @@ def render_facet_chart(
             apply_limits=True,
         )
         if "Per Factor" in (opts.caption_stats or ()) and len(ids):
-            p_means = np.nanmean(panel_arr, axis=0)
+            p_means = _finite_col_means(panel_arr)
             _draw_top_per_factor_means(
                 ax, x, [("Mean", p_means, opts.mean_color)],
                 tc=tc, n_cols_grid=n_cols_grid,
@@ -1974,7 +2083,7 @@ def render_facet_chart(
         if c == 0:
             ax.set_ylabel(tr("axis_meas_value", lang), fontsize=8.5, color=tc["muted"])
         if r == n_rows - 1 or (r + 1, c) not in [(p["row"], p["col"]) for p in grid["panels"]]:
-            _apply_smart_xticks(ax, columns, specs)
+            _apply_smart_xticks(ax, columns, specs, panel_cols=n_cols_grid)
             ax.set_xlabel(tr("axis_meas_point", lang), fontsize=8.5, color=tc["muted"])
 
     for r in range(n_rows):
@@ -2002,7 +2111,7 @@ def render_facet_chart(
         )
         for txt in leg.get_texts():
             txt.set_color(tc["text"])
-    fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.925))
+    fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.91 if handles else 0.945), h_pad=1.6 if _has_caption_box(opts) else 1.1)
     return fig
 
 
@@ -2062,7 +2171,7 @@ def render_boxplot_facets(
         used_slots.add((row, col))
         ax = axes[row, col]
         mask = panel["mask"]
-        distributions = [values.loc[mask, name].dropna().to_numpy(dtype=float) for name in columns]
+        distributions = [_finite_1d(values.loc[mask, name].to_numpy(dtype=float)) for name in columns]
         nonempty = [idx for idx, array in enumerate(distributions) if len(array)]
         if nonempty:
             _boxplot_with_compatible_labels(
@@ -2078,16 +2187,23 @@ def render_boxplot_facets(
                 capprops={"color": tc["muted"], "linewidth": 0.8},
                 flierprops={"marker": "o", "markersize": 2.8, "markerfacecolor": opts.fail_color, "markeredgecolor": "none", "alpha": 0.7},
             )
+            rng = np.random.default_rng(42)
+            for idx in nonempty:
+                pts = distributions[idx]
+                if len(pts) > 80:
+                    pts = pts[np.linspace(0, len(pts) - 1, 80, dtype=int)]
+                jx = idx + rng.uniform(-0.14, 0.14, size=len(pts))
+                ax.scatter(jx, pts, s=7, color=opts.pass_color, alpha=0.22, linewidths=0, zorder=3)
+            p_means_line = np.array([float(np.mean(a)) if len(a) else np.nan for a in distributions])
+            ax.plot(np.arange(len(columns)), p_means_line, marker="D", markersize=3.8, linewidth=1.35, color=opts.mean_color, zorder=5, label="_nolegend_")
         else:
             ax.text(0.5, 0.5, tr("no_measurements", lang), ha="center", va="center", transform=ax.transAxes, color=tc["muted"])
         _draw_specs(ax, columns, specs, panel_cols=n_cols_grid, panel_rows=n_rows, fixed_ylim=global_ylim)
         n_total_panel = int(mask.sum())
         n_fail_panel = int((mask & failed).sum())
-        ax.set_title(f"{panel['title']} (n={n_total_panel})", fontsize=9.2, fontweight="bold", color=tc["text"], pad=7)
+        ax.set_title(f"{panel['title']} (n={n_total_panel})", fontsize=9.2, fontweight="bold", color=tc["text"], pad=_panel_title_pad(opts, 10.0))
         ax.set_ylabel(tr("axis_meas_value", lang), fontsize=8.5, color=tc["muted"])
-        _apply_smart_xticks(ax, columns, specs, rotation=65)
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
+        _apply_smart_xticks(ax, columns, specs, rotation=65, panel_cols=n_cols_grid)
         panel_arr = values.loc[mask].to_numpy(dtype=float) if n_total_panel else np.array([], dtype=float)
         _apply_axis_style(
             ax, opts,
@@ -2097,7 +2213,7 @@ def render_boxplot_facets(
             apply_limits=True,
         )
         if "Per Factor" in (opts.caption_stats or ()) and n_total_panel:
-            p_means = np.nanmean(panel_arr, axis=0)
+            p_means = _finite_col_means(panel_arr)
             _draw_top_per_factor_means(
                 ax, np.arange(len(columns)), [("Mean", p_means, opts.mean_color)],
                 tc=tc, n_cols_grid=n_cols_grid,
@@ -2114,7 +2230,7 @@ def render_boxplot_facets(
         f"{tr('chart_Box Plot by Vendor', lang)} — {grid['subtitle']}",
         fontsize=12.5, fontweight="bold", color=tc["text"], y=0.985,
     )
-    fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.945))
+    fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.945), h_pad=1.6 if _has_caption_box(opts) else 1.1)
     return fig
 
 
@@ -2255,7 +2371,7 @@ def render_chart(
         ax.set_ylabel(tr("axis_meas_value", lang), fontsize=9.5, color=tc["muted"])
 
     elif chart_type == "Box Plot by Vendor":
-        distributions = [values[col].dropna().to_numpy(dtype=float) for col in columns]
+        distributions = [_finite_1d(values[col].to_numpy(dtype=float)) for col in columns]
         nonempty = [idx for idx, arr in enumerate(distributions) if len(arr)]
         if nonempty:
             _boxplot_with_compatible_labels(
@@ -2271,6 +2387,17 @@ def render_chart(
                 capprops={"color": tc["muted"], "linewidth": 0.8},
                 flierprops={"marker": "o", "markersize": 3, "markerfacecolor": opts.fail_color, "markeredgecolor": "none", "alpha": 0.7},
             )
+            rng = np.random.default_rng(42)
+            for idx in nonempty:
+                pts = distributions[idx]
+                if len(pts) > 100:
+                    pts = pts[np.linspace(0, len(pts) - 1, 100, dtype=int)]
+                jx = idx + rng.uniform(-0.14, 0.14, size=len(pts))
+                ax.scatter(jx, pts, s=8, color=opts.pass_color, alpha=0.22, linewidths=0, zorder=3)
+            box_means = np.array([float(np.mean(a)) if len(a) else np.nan for a in distributions])
+            ax.plot(x, box_means, marker="D", markersize=4.5, linewidth=1.6, color=opts.mean_color, zorder=6, label="Mean")
+        else:
+            ax.text(0.5, 0.5, tr("no_measurements", lang), ha="center", va="center", transform=ax.transAxes, color=tc["muted"])
         _apply_smart_xticks(ax, columns, specs)
         ax.set_xlabel(tr("axis_meas_point", lang), fontsize=9.5, color=tc["muted"])
         ax.set_ylabel(tr("axis_meas_value", lang), fontsize=9.5, color=tc["muted"])
@@ -2290,7 +2417,7 @@ def render_chart(
                 col_hex = palette[idx % len(palette)]
                 v_mask = labels.eq(name)
                 v_vals = values.loc[v_mask]
-                v_arrays = [v_vals[c].dropna().to_numpy(dtype=float) for c in columns]
+                v_arrays = [_finite_1d(v_vals[c].to_numpy(dtype=float)) for c in columns]
                 nonempty = [i for i, a in enumerate(v_arrays) if len(a)]
                 if nonempty:
                     _boxplot_with_compatible_labels(
@@ -2310,52 +2437,65 @@ def render_chart(
                 means = np.array([float(np.mean(a)) if len(a) else np.nan for a in v_arrays])
                 ax.plot(
                     x_f + offsets[idx], means,
-                    marker="o", markersize=4.2, linewidth=1.9,
+                    marker="D", markersize=4.2, linewidth=1.9,
                     color=col_hex, label=f"{name} (n={int(v_mask.sum())})", zorder=6,
                 )
                 vendor_mean_rows.append((f"Mean({name})", means, col_hex))
             ax.set_xlim(-0.7, len(columns) - 0.3)
         else:
-            ax.plot(x, values.mean(axis=0), marker="o", markersize=4.5, linewidth=2.0, color=opts.mean_color, label="Mean", zorder=3)
+            col_means = _finite_col_means(values.to_numpy(dtype=float))
+            ax.plot(x, col_means, marker="D", markersize=4.5, linewidth=2.0, color=opts.mean_color, label="Mean", zorder=3)
         _apply_smart_xticks(ax, columns, specs)
         ax.set_xlabel(tr("axis_meas_point", lang), fontsize=9.5, color=tc["muted"])
         ax.set_ylabel(tr("axis_meas_value", lang), fontsize=9.5, color=tc["muted"])
 
     elif chart_type == "Histogram":
-        flat = values.to_numpy().ravel()
-        flat = flat[np.isfinite(flat)]
+        flat = _finite_1d(values.to_numpy())
         if len(flat):
             ax.hist(flat, bins="fd", color=opts.pass_color, edgecolor=tc["fig_bg"], alpha=0.85, linewidth=0.5)
+        else:
+            ax.text(0.5, 0.5, tr("no_measurements", lang), ha="center", va="center", transform=ax.transAxes, color=tc["muted"])
         x_tr = ax.get_xaxis_transform()
         for sp in specs[:1]:
             if sp.get("USL") is not None:
                 ax.axvline(sp["USL"], color=opts.fail_color, linestyle="--", linewidth=1.6, label="_nolegend_")
-                ax.text(sp["USL"], 0.98, f"USL {sp['USL']:g}", transform=x_tr, color=opts.fail_color, fontsize=7.5, fontweight="bold", ha="center", va="top", bbox=dict(boxstyle="round,pad=0.15", facecolor=tc["ax_bg"], edgecolor=opts.fail_color, alpha=0.85))
+                ax.text(sp["USL"], 0.98, f"USL {sp['USL']:g}", transform=x_tr, color=opts.fail_color, fontsize=7.5, fontweight="bold", ha="center", va="top", bbox=dict(boxstyle="round,pad=0.15", facecolor=tc["ax_bg"], edgecolor=opts.fail_color, alpha=0.9))
             if sp.get("LSL") is not None:
                 ax.axvline(sp["LSL"], color=opts.fail_color, linestyle="--", linewidth=1.6, label="_nolegend_")
-                ax.text(sp["LSL"], 0.98, f"LSL {sp['LSL']:g}", transform=x_tr, color=opts.fail_color, fontsize=7.5, fontweight="bold", ha="center", va="top", bbox=dict(boxstyle="round,pad=0.15", facecolor=tc["ax_bg"], edgecolor=opts.fail_color, alpha=0.85))
+                ax.text(sp["LSL"], 0.89, f"LSL {sp['LSL']:g}", transform=x_tr, color=opts.fail_color, fontsize=7.5, fontweight="bold", ha="center", va="top", bbox=dict(boxstyle="round,pad=0.15", facecolor=tc["ax_bg"], edgecolor=opts.fail_color, alpha=0.9))
             if sp.get("Target") is not None:
                 ax.axvline(sp["Target"], color="#16a34a", linestyle="-.", linewidth=1.4, label="_nolegend_")
-                ax.text(sp["Target"], 0.90, f"{sp['Target']:g}", transform=x_tr, color="#16a34a", fontsize=7.5, fontweight="bold", ha="center", va="top", bbox=dict(boxstyle="round,pad=0.15", facecolor=tc["ax_bg"], edgecolor="#16a34a", alpha=0.85))
+                ax.text(sp["Target"], 0.80, f"{sp['Target']:g}", transform=x_tr, color="#16a34a", fontsize=7.5, fontweight="bold", ha="center", va="top", bbox=dict(boxstyle="round,pad=0.15", facecolor=tc["ax_bg"], edgecolor="#16a34a", alpha=0.9))
         ax.set_xlabel(tr("axis_meas_value", lang), fontsize=9.5, color=tc["muted"])
         ax.set_ylabel(tr("axis_frequency", lang), fontsize=9.5, color=tc["muted"])
 
     elif chart_type == "Scatter Plot":
         if len(columns) < 2:
             raise ValueError("Select at least two measurements for scatter plot.")
-        colors = np.where(failed & highlight_oos, opts.fail_color, opts.pass_color)
-        ax.scatter(values.iloc[:, 0], values.iloc[:, 1], c=colors, alpha=0.68, s=26, edgecolors=tc["fig_bg"], linewidths=0.3)
+        xv = values.iloc[:, 0].to_numpy(dtype=float)
+        yv = values.iloc[:, 1].to_numpy(dtype=float)
+        fin_mask = np.isfinite(xv) & np.isfinite(yv)
+        if fin_mask.any():
+            colors = np.where((failed.to_numpy() & highlight_oos)[fin_mask], opts.fail_color, opts.pass_color)
+            ax.scatter(xv[fin_mask], yv[fin_mask], c=colors, alpha=0.68, s=26, edgecolors=tc["fig_bg"], linewidths=0.3)
+        else:
+            ax.text(0.5, 0.5, tr("no_measurements", lang), ha="center", va="center", transform=ax.transAxes, color=tc["muted"])
         ax.set_xlabel(columns[0], fontsize=9.5, color=tc["muted"])
         ax.set_ylabel(columns[1], fontsize=9.5, color=tc["muted"])
 
     elif chart_type == "Control/SPC Chart":
-        series = values.iloc[:, 0].to_numpy(dtype=float)
-        mean = float(np.nanmean(series)) if np.isfinite(series).any() else np.nan
-        sd = float(np.nanstd(series, ddof=1)) if np.isfinite(series).sum() > 1 else np.nan
-        ax.plot(np.arange(len(series)), series, color=opts.mean_color, linewidth=1.0, alpha=0.9)
+        raw_series = values.iloc[:, 0].to_numpy(dtype=float)
+        series = np.where(np.isfinite(raw_series), raw_series, np.nan)
+        fin = series[np.isfinite(series)]
+        mean = float(np.mean(fin)) if fin.size else np.nan
+        sd = float(np.std(fin, ddof=1)) if fin.size > 1 else np.nan
+        if fin.size:
+            ax.plot(np.arange(len(series)), series, color=opts.mean_color, linewidth=1.0, alpha=0.9)
+        else:
+            ax.text(0.5, 0.5, tr("no_measurements", lang), ha="center", va="center", transform=ax.transAxes, color=tc["muted"])
         if np.isfinite(mean):
             ax.axhline(mean, color="#16a34a", linewidth=1.4, label=f"CL ({mean:.4g})")
-        if np.isfinite(sd):
+        if np.isfinite(sd) and sd > 0:
             ax.axhline(mean + 3 * sd, color=opts.fail_color, linestyle="--", linewidth=1.3, label=f"UCL ({mean + 3 * sd:.4g})")
             ax.axhline(mean - 3 * sd, color=opts.fail_color, linestyle="--", linewidth=1.3, label=f"LCL ({mean - 3 * sd:.4g})")
         ax.set_xlabel(id_column or tr("axis_unit_row", lang), fontsize=9.5, color=tc["muted"])
@@ -2375,34 +2515,30 @@ def render_chart(
     )
 
     locked_y = opts.y_min is not None or opts.y_max is not None
+    n_pf_rows = 0
     if chart_type == "Vendor Comparison Chart" and labels is not None and vendor_mean_rows:
         _draw_top_per_factor_means(ax, x, vendor_mean_rows, tc=tc, n_cols_grid=1, locked_y=locked_y, decimals=opts.mean_decimals)
+        n_pf_rows = len(vendor_mean_rows)
     elif chart_type in ("Multi-Line Trend Chart", "Box Plot by Vendor", "Average Trend Chart") and "Per Factor" in (opts.caption_stats or ()):
-        col_means = values.mean(axis=0).to_numpy(dtype=float)
+        col_means = _finite_col_means(values.to_numpy(dtype=float))
         _draw_top_per_factor_means(ax, x, [("Mean", col_means, opts.mean_color)], tc=tc, n_cols_grid=1, locked_y=locked_y, decimals=opts.mean_decimals)
+        n_pf_rows = 1
 
     handles, leg_labels = ax.get_legend_handles_labels()
     if handles:
-        if chart_type == "Vendor Comparison Chart" and labels is not None:
-            leg = ax.legend(
-                handles, leg_labels, loc="upper left", bbox_to_anchor=(1.01, 0.90), frameon=True,
-                facecolor=tc["legend_bg"], edgecolor=tc["legend_edge"], fontsize=8.5,
-            )
-        else:
-            leg = ax.legend(
-                handles, leg_labels, loc="upper right", frameon=True,
-                facecolor=tc["legend_bg"], edgecolor=tc["legend_edge"], fontsize=8.5,
-            )
+        leg_y = _per_factor_strip_bottom(n_pf_rows, len(columns), n_cols_grid=1, decimals=opts.mean_decimals) if n_pf_rows else 1.0
+        leg = ax.legend(
+            handles, leg_labels, loc="upper left", bbox_to_anchor=(1.01, leg_y), frameon=True,
+            facecolor=tc["legend_bg"], edgecolor=tc["legend_edge"], fontsize=8.5,
+        )
         for txt in leg.get_texts():
             txt.set_color(tc["text"])
 
     vendor_title = group_column or tr("all_units", lang)
     ax.set_title(
         f"{tr(f'chart_{chart_type}', lang)} — {vendor_title}",
-        fontsize=12, fontweight="bold", color=tc["text"], pad=14,
+        fontsize=12, fontweight="bold", color=tc["text"], pad=_panel_title_pad(opts, 14.0),
     )
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
     fig.tight_layout()
     return fig
 
@@ -2578,8 +2714,8 @@ def render_topsub_fatp_boxplot(
         ts_vals = ts_vals_all.iloc[mask_arr]
         fatp_vals = fatp_vals_all.iloc[mask_arr]
 
-        ts_arrays = [ts_vals[col].dropna().to_numpy(dtype=float) for col in ts_cols]
-        fatp_arrays = [fatp_vals[col].dropna().to_numpy(dtype=float) for col in fatp_cols]
+        ts_arrays = [_finite_1d(ts_vals[col].to_numpy(dtype=float)) for col in ts_cols]
+        fatp_arrays = [_finite_1d(fatp_vals[col].to_numpy(dtype=float)) for col in fatp_cols]
         ts_nonempty = [i for i, a in enumerate(ts_arrays) if len(a)]
         fatp_nonempty = [i for i, a in enumerate(fatp_arrays) if len(a)]
 
@@ -2622,7 +2758,7 @@ def render_topsub_fatp_boxplot(
         _draw_specs(ax, labels, specs_resolved, panel_cols=n_cols_grid, panel_rows=n_rows, fixed_ylim=global_ylim)
         ax.set_xlim(-0.7, n - 0.3)
 
-        _apply_smart_xticks(ax, labels, specs_resolved, rotation=60)
+        _apply_smart_xticks(ax, labels, specs_resolved, rotation=60, panel_cols=n_cols_grid)
         if c == 0:
             ax.set_ylabel(tr("axis_meas_value", lang), fontsize=9.0, color=tc["muted"])
         if r == n_rows - 1 or (r + 1, c) not in [(p["row"], p["col"]) for p in grid["panels"]]:
@@ -2630,9 +2766,7 @@ def render_topsub_fatp_boxplot(
 
         n_panel = int(mask_arr.sum())
         if panel["title"]:
-            ax.set_title(f"{panel['title']} (n={n_panel})", fontsize=9.5, fontweight="bold", color=tc["text"], pad=10)
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
+            ax.set_title(f"{panel['title']} (n={n_panel})", fontsize=9.5, fontweight="bold", color=tc["text"], pad=_panel_title_pad(opts, 10.0))
         panel_arr = fatp_vals.to_numpy(dtype=float) if n_panel else np.array([], dtype=float)
         _apply_axis_style(ax, opts, panel_values=panel_arr, panel_total=n_panel, apply_limits=True)
         _draw_top_per_factor_means(
@@ -2662,17 +2796,18 @@ def render_topsub_fatp_boxplot(
         title_txt = f"{title_txt} — {sub_lbl}"
 
     if n_rows == 1 and n_cols_grid == 1:
-        leg = axes[0, 0].legend(handles, leg_labels, loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=True, facecolor=tc["legend_bg"], edgecolor=tc["legend_edge"], fontsize=8.5)
+        leg_y = _per_factor_strip_bottom(2, len(labels), n_cols_grid=1, decimals=opts.mean_decimals)
+        leg = axes[0, 0].legend(handles, leg_labels, loc="upper left", bbox_to_anchor=(1.01, leg_y), frameon=True, facecolor=tc["legend_bg"], edgecolor=tc["legend_edge"], fontsize=8.5)
         for txt in leg.get_texts():
             txt.set_color(tc["text"])
-        axes[0, 0].set_title(title_txt, fontsize=12.5, fontweight="bold", color=tc["text"], pad=12)
+        axes[0, 0].set_title(title_txt, fontsize=12.5, fontweight="bold", color=tc["text"], pad=_panel_title_pad(opts, 12.0))
         fig.tight_layout()
     else:
         fig.suptitle(title_txt, fontsize=12.5, fontweight="bold", color=tc["text"], y=0.985)
         leg = fig.legend(handles, leg_labels, loc="upper center", bbox_to_anchor=(0.5, 0.955), ncol=min(6, len(handles)), frameon=True, facecolor=tc["legend_bg"], edgecolor=tc["legend_edge"], fontsize=8.5)
         for txt in leg.get_texts():
             txt.set_color(tc["text"])
-        fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.925))
+        fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.91), h_pad=1.6 if _has_caption_box(opts) else 1.1)
     return fig
 
 
@@ -2785,11 +2920,9 @@ def render_topsub_fatp_fail_lines(
 
         _draw_specs(ax, labels, specs_resolved, panel_cols=n_cols_grid, panel_rows=n_rows, fixed_ylim=global_ylim)
         ax.set_title(
-            f"SN: {sn_key}", fontsize=9.8, fontweight="bold", color=tc["text"], pad=7,
+            f"SN: {sn_key}", fontsize=9.8, fontweight="bold", color=tc["text"], pad=_panel_title_pad(opts, 10.0),
             bbox=dict(boxstyle="round,pad=0.25", facecolor=tc["caption_bg"], edgecolor=hl_col if is_hl else tc["caption_edge"], linewidth=1.4 if is_hl else 0.7),
         )
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
         panel_arr = np.concatenate(panel_vals_list) if panel_vals_list else np.array([], dtype=float)
         _apply_axis_style(ax, opts, panel_values=panel_arr, panel_total=1, apply_limits=True)
         if "Per Factor" in (opts.caption_stats or ()) and panel_vals_list:
@@ -2806,7 +2939,7 @@ def render_topsub_fatp_fail_lines(
         if c == 0:
             ax.set_ylabel(tr("axis_meas_value", lang), fontsize=8.5, color=tc["muted"])
         if r == n_rows - 1:
-            _apply_smart_xticks(ax, labels, specs_resolved, rotation=70)
+            _apply_smart_xticks(ax, labels, specs_resolved, rotation=70, panel_cols=n_cols_grid)
             ax.set_xlabel(tr("axis_meas_point", lang), fontsize=8.5, color=tc["muted"])
 
     for idx_extra in range(n_panels, n_rows * n_cols_grid):
@@ -2820,7 +2953,7 @@ def render_topsub_fatp_fail_lines(
                          frameon=True, facecolor=tc["legend_bg"], edgecolor=tc["legend_edge"], fontsize=8.5)
         for txt in leg.get_texts():
             txt.set_color(tc["text"])
-    fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.925))
+    fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.91 if handles else 0.945), h_pad=1.6 if _has_caption_box(opts) else 1.1)
     return fig
 
 

@@ -11,8 +11,18 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
 from auto_charting_app import AutoChartingWindow
+from chart_viewer import ChartOptionsDialog, ChartPreviewView
+from i18n import LANGUAGES, TRANSLATIONS
 from topsub_comparison_window import TopSubComparisonWindow
-from ui_shared import apply_app_theme, excel_column_label, filter_vendor_breakdown_fields
+from ui_shared import (
+    apply_app_theme,
+    build_app_stylesheet,
+    excel_column_label,
+    filter_vendor_breakdown_fields,
+    get_current_theme,
+    set_app_theme,
+    set_status_message,
+)
 from version import APP_DISPLAY_TITLE
 
 
@@ -173,3 +183,61 @@ def test_excel_column_label_beyond_z_and_light_theme(qapp):
     assert qapp.property("_auto_charting_themed") is True
     assert "#0f4c5c" in qapp.styleSheet()
     assert qapp.palette().window().color().name() == "#f4f5f7"
+
+
+def test_i18n_completeness_and_dark_theme_parity(qapp):
+    for key, entry in TRANSLATIONS.items():
+        for code, _ in LANGUAGES:
+            assert entry.get(code, "").strip(), f"Missing {code} translation for {key}"
+    assert "status_saved_report" in TRANSLATIONS
+
+    dark_qss = build_app_stylesheet("dark")
+    for token in ("#primaryButton", "#accentSecondary", "#chartToolbar", "#zoomBadge", "#fileBadge", "#miniLinkButton"):
+        assert token in dark_qss
+
+    win = AutoChartingWindow(language="en")
+    try:
+        set_status_message(win.status, "Build ok", "ok")
+        assert win.chart_view.backgroundBrush().color().name() == "#f4f5f7"
+        win.toggle_theme()
+        assert get_current_theme() == "dark"
+        assert win.chart_view.backgroundBrush().color().name() == "#0f172a"
+        assert "#052e16" in win.status.styleSheet()
+    finally:
+        set_app_theme("light", qapp)
+        win.close()
+
+
+def test_chart_viewer_actual_size_pixmap_reuse_and_options_validation(qapp):
+    win = AutoChartingWindow(language="en")
+    try:
+        win._set_measurements(Path("sample.xlsx"), _sample_frame(), "DH2TC")
+        win._select_visible_columns()
+        win.usl.setText("0.10")
+        win.lsl.setText("-0.10")
+        win.build_charts()
+
+        win.chart_view.zoom_actual_size(animated=False)
+        assert not win.chart_view.is_fit_mode
+        assert abs(win.chart_view._current_scale - 1.0) < 1e-6
+        assert "100%" in win.zoom_badge.text()
+
+        # ChartOptionsDialog validation rejects inverted Y bounds and localizes groups
+        dlg = win.chart_options_dialog
+        dlg.y_min_edit.setText("1.0")
+        dlg.y_max_edit.setText("0.5")
+        dlg._on_apply_clicked()
+        assert not dlg.lbl_validation.isHidden()
+
+        dlg.apply_language("vi")
+        assert dlg.grp_axis.title() == "Trục Y"
+        dlg.reset_style()
+        assert dlg.lbl_validation.isHidden()
+
+        # start_over clears _all_items on filterable combos so stale columns cannot return
+        win.start_over()
+        assert (win.unit_key.property("_all_items") or []) == []
+        win.unit_key_filter.setText("11AA")
+        assert win.unit_key.count() <= 1
+    finally:
+        win.close()

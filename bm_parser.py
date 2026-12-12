@@ -133,21 +133,22 @@ def _extract_t2_config_columns(
     """Determine (col_idx, config_name) in Table 2 header row."""
     if t1_configs:
         t1_by_col = {c: name for c, name in t1_configs}
-        t1_by_name = {name: c for c, name in t1_configs}
+        t1_by_name_cf = {" ".join(name.split()).casefold(): name for _, name in t1_configs}
         matched: list[tuple[int, str]] = []
         for c, name in t1_configs:
-            cell_name = _clean_str(ws.cell(t2_row, c).value)
-            if cell_name and cell_name.lower() == name.lower():
+            cell_name = " ".join(_clean_str(ws.cell(t2_row, c).value).split()).casefold()
+            if cell_name and cell_name == " ".join(name.split()).casefold():
                 matched.append((c, name))
         if len(matched) == len(t1_configs):
             return matched
         # Fallback: scan row for matching names
         by_scan: list[tuple[int, str]] = []
         for c in range(vendor_col + 1, ws.max_column + 1):
-            cell_name = _clean_str(ws.cell(t2_row, c).value)
-            if cell_name in t1_by_name:
-                by_scan.append((c, cell_name))
-            elif not cell_name and c in t1_by_col:
+            cell_raw = _clean_str(ws.cell(t2_row, c).value)
+            cell_cf = " ".join(cell_raw.split()).casefold()
+            if cell_cf in t1_by_name_cf:
+                by_scan.append((c, t1_by_name_cf[cell_cf]))
+            elif not cell_raw and c in t1_by_col:
                 by_scan.append((c, t1_by_col[c]))
         if by_scan:
             return by_scan
@@ -170,9 +171,9 @@ def _build_vertical_merge_map(ws: Any, comp_col: int, start_row: int) -> dict[in
     """Map every row inside a vertically merged comp_col range to its top-cell text."""
     merge_map: dict[int, str] = {}
     for m in ws.merged_cells.ranges:
-        if m.min_col <= comp_col <= m.max_col and m.max_row >= start_row and m.min_row == m.min_row:
-            if m.max_col - m.min_col == 0 and m.max_row > m.min_row:
-                top_val = _clean_str(ws.cell(m.min_row, comp_col).value)
+        if m.min_col <= comp_col <= m.max_col and m.max_row >= start_row:
+            if m.max_col - m.min_col <= 1 and m.max_row > m.min_row:
+                top_val = _clean_str(ws.cell(m.min_row, m.min_col).value) or _clean_str(ws.cell(m.min_row, comp_col).value)
                 if top_val:
                     for r in range(m.min_row, m.max_row + 1):
                         merge_map[r] = top_val
@@ -191,8 +192,12 @@ def _horizontal_banner_rows(ws: Any, start_row: int, min_span: int = 5) -> set[i
 def get_bm_sheet_names(path: str) -> list[str]:
     """Return sheet names for an Excel workbook, or [] for CSV/TSV."""
     p = Path(path)
-    if p.suffix.lower() not in (".xlsx", ".xlsm", ".xls"):
+    suffix = p.suffix.lower()
+    if suffix not in (".xlsx", ".xlsm", ".xls"):
         return []
+    if suffix == ".xls":
+        with pd.ExcelFile(path) as xf:
+            return list(xf.sheet_names)
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         return list(wb.sheetnames)
@@ -217,6 +222,9 @@ def detect_bm_structure(path: str, sheet_name: str | None = None) -> dict[str, A
             "table2_header_row": None,
             "table2_component_col": None,
             "table2_vendor_col": None,
+            "table1_attributes": [],
+            "table2_components": [],
+            "configs": [],
             "config_names": [],
             "config_count": 0,
             "components": [],
@@ -234,12 +242,15 @@ def detect_bm_structure(path: str, sheet_name: str | None = None) -> dict[str, A
         t1_configs = _extract_t1_config_columns(ws, t1_row, t1_col) if (t1_row and t1_col) else []
         t1_end: int | None = None
         t1_rows_count = 0
+        t1_attributes: list[str] = []
         if t1_row is not None and t1_col is not None:
             end_candidates = [r for r in (pv_row, t2_row) if r is not None and r > t1_row]
             t1_end = min(end_candidates) - 1 if end_candidates else ws.max_row
             for r in range(t1_row + 1, t1_end + 1):
                 if any(_clean_str(ws.cell(r, c).value) for c in [t1_col] + [cc for cc, _ in t1_configs]):
                     t1_rows_count += 1
+                    lbl = _clean_str(ws.cell(r, t1_col).value) or f"Row_{r}"
+                    t1_attributes.append(lbl)
 
         t2_configs: list[tuple[int, str]] = []
         components: list[str] = []
@@ -291,6 +302,9 @@ def detect_bm_structure(path: str, sheet_name: str | None = None) -> dict[str, A
             "table2_header_row": t2_row,
             "table2_component_col": t2_comp_col,
             "table2_vendor_col": t2_vendor_col,
+            "table1_attributes": t1_attributes,
+            "table2_components": components,
+            "configs": cfg_names,
             "config_names": cfg_names,
             "config_count": len(cfg_names),
             "components": components,

@@ -7,8 +7,8 @@ import sys
 from matplotlib.figure import Figure
 import numpy as np
 import pandas as pd
-from PySide6.QtCore import QSettings, Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QIntValidator, QKeySequence, QShortcut
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QIcon, QIntValidator, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -99,6 +99,7 @@ from ui_shared import (
     get_current_theme,
     make_filterable_combo,
     populate_filterable_combo,
+    refresh_status_message_theme,
     set_app_theme,
     set_status_message,
 )
@@ -167,6 +168,10 @@ class AutoChartingWindow(QMainWindow):
         self._last_vendor_col = ""
         self._last_facet_col = ""
         self._heatmap_window: FlatnessHeatmapWindow | None = None
+        self._stretch_commit_timer = QTimer(self)
+        self._stretch_commit_timer.setSingleShot(True)
+        self._stretch_commit_timer.setInterval(150)
+        self._stretch_commit_timer.timeout.connect(self._on_stretch_committed)
         self._build_ui()
         disable_wheel_on_combos(self)
         self._apply_language()
@@ -213,24 +218,29 @@ class AutoChartingWindow(QMainWindow):
 
         self.btn_heatmap_mode = QPushButton()
         self.btn_heatmap_mode.setObjectName("modeButton")
+        self.btn_heatmap_mode.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_heatmap_mode.clicked.connect(self.open_flatness_heatmap)
         h_layout.addWidget(self.btn_heatmap_mode)
 
         self.btn_topsub_mode = QPushButton()
         self.btn_topsub_mode.setObjectName("modeButton")
+        self.btn_topsub_mode.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_topsub_mode.clicked.connect(self.open_topsub_comparison)
         h_layout.addWidget(self.btn_topsub_mode)
 
         self.btn_theme = QPushButton()
+        self.btn_theme.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_theme.clicked.connect(self.toggle_theme)
         h_layout.addWidget(self.btn_theme)
 
         self.btn_reset = QPushButton()
         self.btn_reset.setObjectName("dangerSubtle")
+        self.btn_reset.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_reset.clicked.connect(self.start_over)
         h_layout.addWidget(self.btn_reset)
 
         self.btn_guide = QPushButton()
+        self.btn_guide.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_guide.clicked.connect(self.open_guided_tour)
         h_layout.addWidget(self.btn_guide)
 
@@ -254,36 +264,42 @@ class AutoChartingWindow(QMainWindow):
 
         self.open_meas_btn = QPushButton()
         self.open_meas_btn.setObjectName("accentSecondary")
+        self.open_meas_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.open_meas_btn.clicked.connect(self.open_measurements)
         s_layout.addWidget(self.open_meas_btn)
 
         self.data_label = QLabel()
         self.data_label.setObjectName("fileBadge")
-        self.data_label.setMinimumWidth(140)
-        self.data_label.setMaximumWidth(220)
-        s_layout.addWidget(self.data_label)
+        self.data_label.setMinimumWidth(70)
+        self.data_label.setMaximumWidth(260)
+        self.data_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        s_layout.addWidget(self.data_label, 1)
 
         s_layout.addSpacing(4)
         self.open_map_btn = QPushButton()
+        self.open_map_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.open_map_btn.clicked.connect(self.open_mapping)
         s_layout.addWidget(self.open_map_btn)
 
         self.mapping_label = QLabel()
         self.mapping_label.setObjectName("fileBadge")
-        self.mapping_label.setMinimumWidth(120)
-        self.mapping_label.setMaximumWidth(200)
-        s_layout.addWidget(self.mapping_label)
+        self.mapping_label.setMinimumWidth(70)
+        self.mapping_label.setMaximumWidth(240)
+        self.mapping_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        s_layout.addWidget(self.mapping_label, 1)
 
         s_layout.addSpacing(4)
         self.open_bm_btn = QPushButton()
+        self.open_bm_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.open_bm_btn.clicked.connect(self.open_build_matrix)
         s_layout.addWidget(self.open_bm_btn)
 
         self.bm_label = QLabel()
         self.bm_label.setObjectName("fileBadge")
-        self.bm_label.setMinimumWidth(120)
-        self.bm_label.setMaximumWidth(200)
-        s_layout.addWidget(self.bm_label)
+        self.bm_label.setMinimumWidth(70)
+        self.bm_label.setMaximumWidth(240)
+        self.bm_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        s_layout.addWidget(self.bm_label, 1)
         s_layout.addStretch(1)
 
         root.addWidget(source_bar)
@@ -301,8 +317,8 @@ class AutoChartingWindow(QMainWindow):
         self.input_scroll_area = QScrollArea()
         self.input_scroll_area.setObjectName("inputControlsScrollArea")
         self.input_scroll_area.setWidgetResizable(True)
-        self.input_scroll_area.setMinimumWidth(410)
-        self.input_scroll_area.setMaximumWidth(620)
+        self.input_scroll_area.setMinimumWidth(360)
+        self.input_scroll_area.setMaximumWidth(560)
         self.input_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.input_scroll_area.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
 
@@ -315,8 +331,8 @@ class AutoChartingWindow(QMainWindow):
         self.grp_mapping = QGroupBox()
         f1 = QFormLayout(self.grp_mapping)
         f1.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        f1.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
-        f1.setSpacing(8)
+        f1.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        f1.setSpacing(6)
         self.help_data = HelpBadge("", "", self)
         hdr_h1 = QHBoxLayout()
         hdr_h1.addStretch(1)
@@ -398,6 +414,7 @@ class AutoChartingWindow(QMainWindow):
         self.grp_grouping = QGroupBox()
         f2 = QFormLayout(self.grp_grouping)
         f2.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        f2.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         f2.setSpacing(6)
         self.help_vendor = HelpBadge("", "", self)
         hdr_h2 = QHBoxLayout()
@@ -673,18 +690,21 @@ class AutoChartingWindow(QMainWindow):
         self.next.clicked.connect(lambda: self.show_page(1))
         self.page_label = QLabel()
         self.page_label.setObjectName("pageLabel")
+        self.page_label.setMinimumWidth(80)
+        self.page_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
         tb_layout.addWidget(self.prev)
-        tb_layout.addWidget(self.page_label)
+        tb_layout.addWidget(self.page_label, 1)
         tb_layout.addWidget(self.next)
-        tb_layout.addStretch(1)
 
         self.fit_button = QPushButton()
         self.fit_button.setCheckable(True)
         self.fit_button.setChecked(True)
+        self.fit_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.fit_button.clicked.connect(self._on_fit_toggled)
 
         self.actual_size_button = QPushButton()
+        self.actual_size_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.actual_size_button.clicked.connect(self._on_actual_size)
 
         self.zoom_out_button = QPushButton("−")
@@ -694,13 +714,14 @@ class AutoChartingWindow(QMainWindow):
         self.zoom_badge = QLabel("Fit")
         self.zoom_badge.setObjectName("zoomBadge")
         self.zoom_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.zoom_badge.setMinimumWidth(84)
+        self.zoom_badge.setMinimumWidth(78)
 
         self.zoom_in_button = QPushButton("+")
         self.zoom_in_button.setFixedWidth(28)
         self.zoom_in_button.clicked.connect(lambda: self.chart_view.zoom_by(1.28))
 
         self.zoom_reset_button = QPushButton()
+        self.zoom_reset_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.zoom_reset_button.clicked.connect(lambda: self.chart_view.fit_to_frame(animated=True))
 
         for w in (
@@ -736,6 +757,7 @@ class AutoChartingWindow(QMainWindow):
 
         self.btn_chart_options = QPushButton()
         self.btn_chart_options.setObjectName("accentSecondary")
+        self.btn_chart_options.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_chart_options.clicked.connect(self._open_chart_options)
         tb_stretch.addWidget(self.btn_chart_options)
 
@@ -783,20 +805,24 @@ class AutoChartingWindow(QMainWindow):
         self.fail_title.setObjectName("sectionHeader")
         self.btn_fail_show_all = QPushButton(self._t("btn_show_all_fail"))
         self.btn_fail_show_all.setObjectName("miniLinkButton")
+        self.btn_fail_show_all.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_fail_show_all.clicked.connect(self._select_all_fails)
         self.btn_clear_fail = QPushButton(self._t("btn_clear_fail_none"))
         self.btn_clear_fail.setObjectName("miniLinkButton")
+        self.btn_clear_fail.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_clear_fail.clicked.connect(self._clear_fail_selection)
         fail_hdr.addWidget(self.fail_title)
         fail_hdr.addStretch(1)
         fail_hdr.addWidget(self.btn_fail_show_all)
         fail_hdr.addWidget(self.btn_clear_fail)
         self.fail_search_edit = QLineEdit()
+        self.fail_search_edit.setClearButtonEnabled(True)
         self.fail_search_edit.setPlaceholderText(self._t("fail_search_ph"))
         self.fail_search_edit.textChanged.connect(self._filter_fail_table)
         self.fail_search_edit.returnPressed.connect(self._select_fail_by_text)
         self.fail_hint = QLabel()
         self.fail_hint.setObjectName("subtleHint")
+        self.fail_hint.setWordWrap(True)
         self.fail_table = QTableWidget()
         self.fail_table.setAlternatingRowColors(True)
         self.fail_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -829,7 +855,7 @@ class AutoChartingWindow(QMainWindow):
         self.main_splitter.addWidget(right_panel)
         self.main_splitter.setStretchFactor(0, 0)
         self.main_splitter.setStretchFactor(1, 1)
-        self.main_splitter.setSizes([450, 1050])
+        self.main_splitter.setSizes([410, 1090])
         body_layout.addWidget(self.main_splitter, 1)
 
         status_row = QHBoxLayout()
@@ -852,6 +878,11 @@ class AutoChartingWindow(QMainWindow):
 
         self.vendor_column.currentTextChanged.connect(self._refresh_vendor_filter)
         self.facet_column.currentTextChanged.connect(self._refresh_facet_filter)
+        self.vendor_values.itemChanged.connect(self._mark_ready)
+        self.facet_values.itemChanged.connect(self._mark_ready)
+        self.usl.textEdited.connect(self._mark_ready)
+        self.target.textEdited.connect(self._mark_ready)
+        self.lsl.textEdited.connect(self._mark_ready)
         self.single_mode.toggled.connect(self._spec_mode_changed)
         self.multi_mode.toggled.connect(self._spec_mode_changed)
 
@@ -884,6 +915,13 @@ class AutoChartingWindow(QMainWindow):
         if self._full_filtered_data is not None and self._chart_context is not None:
             self._render_composed_chart_data(self._selected_fail_sns() or None)
 
+    @staticmethod
+    def _set_file_badge(label: QLabel, text: str) -> None:
+        label.setToolTip(text)
+        avail = max(80, label.maximumWidth() - 16)
+        elided = QFontMetrics(label.font()).elidedText(text, Qt.TextElideMode.ElideMiddle, avail)
+        label.setText(elided)
+
     def _apply_language(self) -> None:
         self.setWindowTitle(APP_DISPLAY_TITLE)
         self.subtitle_label.setText(self._t("app_subtitle"))
@@ -904,11 +942,11 @@ class AutoChartingWindow(QMainWindow):
         self.help_specs.set_help(self._t("sec_specs"), self._t("help_sec_spec"))
         self.help_export.set_help(self._t("sec_actions"), self._t("help_sec_export"))
         if self.measurement_data is None:
-            self.data_label.setText(self._t("meas_not_loaded"))
+            self._set_file_badge(self.data_label, self._t("meas_not_loaded"))
         if self.mapping_data is None:
-            self.mapping_label.setText(self._t("mapping_optional"))
+            self._set_file_badge(self.mapping_label, self._t("mapping_optional"))
         if self.bm_data is None:
-            self.bm_label.setText(self._t("bm_optional"))
+            self._set_file_badge(self.bm_label, self._t("bm_optional"))
 
         self.grp_mapping.setTitle(self._t("sec_data_mapping"))
         self.grp_grouping.setTitle(self._t("sec_grouping"))
@@ -916,8 +954,10 @@ class AutoChartingWindow(QMainWindow):
         self.grp_specs.setTitle(self._t("sec_specs"))
         self.grp_actions.setTitle(self._t("sec_actions"))
 
-        self.lbl_unit_key.setText("Measurement File — SN Column")
-        self.lbl_mapping_key.setText("Mapping List — SN Column")
+        self.lbl_unit_key.setText(self._t("unit_key_data"))
+        self.lbl_mapping_key.setText(self._t("unit_key_mapping"))
+        self.unit_key_filter.setPlaceholderText(self._t("meas_filter_cols_ph"))
+        self.mapping_key_filter.setPlaceholderText(self._t("map_filter_cols_ph"))
         self.fuzzy_enabled.setText(self._t("fuzzy_enable"))
         self.lbl_dup_mode.setText(self._t("duplicate_mode"))
         cur_dup = self.duplicate_mode.currentData()
@@ -932,8 +972,31 @@ class AutoChartingWindow(QMainWindow):
         self.duplicate_mode.blockSignals(False)
 
         self.auto_map_btn.setText(self._t("auto_map_btn"))
-        self.lbl_bm_config.setText("Mapped Data — Config Column")
+        self.lbl_bm_sheet.setText(self._t("bm_sheet_lbl"))
+        self.lbl_bm_mode.setText(self._t("bm_mode_lbl"))
+        cur_bm_mode = self.bm_mode_combo.currentData()
+        self.bm_mode_combo.blockSignals(True)
+        self.bm_mode_combo.setItemText(0, self._t("bm_table1"))
+        self.bm_mode_combo.setItemText(1, self._t("bm_table2"))
+        if cur_bm_mode:
+            bm_idx = self.bm_mode_combo.findData(cur_bm_mode)
+            if bm_idx >= 0:
+                self.bm_mode_combo.setCurrentIndex(bm_idx)
+        self.bm_mode_combo.blockSignals(False)
+        if self._bm_structure is not None and self.bm_sheet_combo.currentText():
+            self.lbl_bm_structure.setText(
+                self._t(
+                    "bm_structure_fmt",
+                    sheet=self.bm_sheet_combo.currentText(),
+                    t1=len(self._bm_structure.get("table1_attributes", [])),
+                    t2=len(self._bm_structure.get("table2_components", [])),
+                    cfg=len(self._bm_structure.get("configs", [])),
+                )
+            )
+        self.lbl_bm_config.setText(self._t("bm_config_key"))
+        self.bm_config_filter.setPlaceholderText(self._t("bm_filter_config_ph"))
         self.btn_bridge_bm.setText(self._t("bm_bridge_btn"))
+        self.btn_export_mapped_excel.setText(self._t("bm_export_mapped"))
 
         self.lbl_vendor_field.setText(self._t("vendor_field"))
         self.vendor_field_search.setPlaceholderText(self._t("search_vendor_field"))
@@ -1010,20 +1073,24 @@ class AutoChartingWindow(QMainWindow):
 
         if self._chart_names:
             cur_name = self._chart_names[self._page]
-            self.page_label.setText(
-                self._t("chart_page_fmt", idx=self._page + 1, total=len(self._chart_names), name=self._t(f"chart_{cur_name}"))
-            )
+            page_txt = self._t("chart_page_fmt", idx=self._page + 1, total=len(self._chart_names), name=self._t(f"chart_{cur_name}"))
+            self.page_label.setText(page_txt)
+            self.page_label.setToolTip(page_txt)
         else:
-            self.page_label.setText(self._t("chart_page_empty"))
+            empty_txt = self._t("chart_page_empty")
+            self.page_label.setText(empty_txt)
+            self.page_label.setToolTip(empty_txt)
 
         self.version.setText(self._t("version_footer", app_name=APP_NAME, version=APP_VERSION_TAG, author=APP_AUTHOR))
         if self._last_status_key:
-            self.status.setText(self._t(self._last_status_key, **self._last_status_kwargs))
+            lvl = str(self.status.property("_status_level") or "info")
+            set_status_message(self.status, self._t(self._last_status_key, **self._last_status_kwargs), lvl)
 
     def open_topsub_comparison(self) -> None:
         self._child_windows = [w for w in self._child_windows if w.isVisible()]
         win = TopSubComparisonWindow(language=self._lang)
         win.show()
+        self._topsub_window = win
         self._child_windows.append(win)
 
     def open_flatness_heatmap(self) -> None:
@@ -1037,14 +1104,26 @@ class AutoChartingWindow(QMainWindow):
         nxt = "dark" if get_current_theme() == "light" else "light"
         set_app_theme(nxt, QApplication.instance())
         self.btn_theme.setText(self._t("btn_theme_dark") if nxt == "light" else self._t("btn_theme_light"))
+        self.chart_view.sync_theme(nxt)
+        refresh_status_message_theme(self.status)
+        if not self._last_summary.empty:
+            self._show_table(self.summary_table, self._last_summary)
+            self._apply_summary_headers()
         if self._full_filtered_data is not None and self._chart_context is not None:
             self._render_composed_chart_data(self._selected_fail_sns() or None)
-        topsub_win = getattr(self, "_topsub_window", None)
-        if topsub_win is not None and topsub_win.isVisible():
-            topsub_win.btn_theme.setText(self._t("btn_theme_dark") if nxt == "light" else self._t("btn_theme_light"))
-            topsub_win._rerender_all_charts()
+        for child in list(self._child_windows):
+            if child.isVisible():
+                if hasattr(child, "btn_theme"):
+                    child.btn_theme.setText(self._t("btn_theme_dark") if nxt == "light" else self._t("btn_theme_light"))
+                if hasattr(child, "chart_view") and hasattr(child.chart_view, "sync_theme"):
+                    child.chart_view.sync_theme(nxt)
+                if hasattr(child, "_rerender_all_charts"):
+                    child._rerender_all_charts()
+                elif hasattr(child, "_render_composed_chart_data") and getattr(child, "_full_filtered_data", None) is not None:
+                    child._render_composed_chart_data(child._selected_fail_sns() or None)
         if self._heatmap_window is not None and self._heatmap_window.isVisible():
             self._heatmap_window.btn_theme.setText(self._t("btn_theme_dark") if nxt == "light" else self._t("btn_theme_light"))
+            self._heatmap_window.chart_view.sync_theme(nxt)
             self._heatmap_window._rerender()
 
     def open_guided_tour(self) -> None:
@@ -1055,7 +1134,7 @@ class AutoChartingWindow(QMainWindow):
             (self._t("sec_specs"), self._t("help_sec_spec")),
             (self._t("sec_actions"), self._t("help_sec_export")),
         ]
-        GuidedTourDialog(steps, title=self._t("btn_guide"), parent=self).exec()
+        GuidedTourDialog(steps, title=self._t("btn_guide"), parent=self, lang=self._lang).exec()
 
     def _open_chart_options(self) -> None:
         self.chart_options_dialog.show()
@@ -1079,7 +1158,14 @@ class AutoChartingWindow(QMainWindow):
         self._chart_figures = {}
 
     def closeEvent(self, event) -> None:
+        self._stretch_commit_timer.stop()
         self._close_figures()
+        if self._heatmap_window is not None:
+            try:
+                self._heatmap_window.close()
+            except Exception:
+                pass
+            self._heatmap_window = None
         for win in list(self._child_windows):
             try:
                 win.close()
@@ -1110,7 +1196,8 @@ class AutoChartingWindow(QMainWindow):
 
     def _error(self, message: str) -> None:
         self.progress.setValue(0)
-        set_status_message(self.status, f"ERROR — {message}", "error")
+        self._last_status_key = ""
+        set_status_message(self.status, message, "error")
         QMessageBox.critical(self, self._t("error_title"), message)
 
     # ── Stretch & Zoom Callbacks ────────────────────────────────────────────
@@ -1118,14 +1205,18 @@ class AutoChartingWindow(QMainWindow):
         sx = self.slider_x.value() / 100.0
         sy = self.slider_y.value() / 100.0
         self.chart_view.set_preview_stretch(sx / max(0.01, self._stretch_x), sy / max(0.01, self._stretch_y))
+        if not self.slider_x.isSliderDown() and not self.slider_y.isSliderDown():
+            self._stretch_commit_timer.start()
 
     def _on_stretch_committed(self) -> None:
+        self._stretch_commit_timer.stop()
         self._stretch_x = self.slider_x.value() / 100.0
         self._stretch_y = self.slider_y.value() / 100.0
         if self._full_filtered_data is not None and self._chart_context is not None:
             self._render_composed_chart_data(self._selected_fail_sns() or None)
 
     def _reset_stretch(self) -> None:
+        self._stretch_commit_timer.stop()
         self.slider_x.blockSignals(True)
         self.slider_y.blockSignals(True)
         self.slider_x.setValue(100)
@@ -1160,15 +1251,25 @@ class AutoChartingWindow(QMainWindow):
             path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_meas"), "", "Excel (*.xlsx *.xlsm)")
             if not path:
                 return
-            sheets = pd.ExcelFile(path).sheet_names
+            self._progress(10, self._t("status_loading_file", name=Path(path).name), level="info")
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                sheets = pd.ExcelFile(path).sheet_names
+            finally:
+                QApplication.restoreOverrideCursor()
             dialog = MultiSheetDialog(sheets, self._lang, self)
             if dialog.exec() != QDialog.DialogCode.Accepted:
+                self._progress(0, self._t(self._last_status_key or "status_ready", **self._last_status_kwargs), level="info")
                 return
             chosen = dialog.selected()
             if not chosen:
                 return
 
-            preview_rows, suggested = preview_insight_raw_rows(path, chosen[0], max_rows=50, max_cols=30)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                preview_rows, suggested = preview_insight_raw_rows(path, chosen[0], max_rows=50, max_cols=30)
+            finally:
+                QApplication.restoreOverrideCursor()
             hdr_dialog = InsightHeaderDialog(
                 preview_rows,
                 suggested,
@@ -1186,15 +1287,27 @@ class AutoChartingWindow(QMainWindow):
             ) == QMessageBox.StandardButton.Cancel:
                 return
 
-            for sheet in chosen:
-                frame, limits = read_insight_raw_sheet(path, sheet, header_row, return_limits=True)
-                if len(chosen) == 1:
-                    self._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=0)
-                else:
-                    child = AutoChartingWindow(language=self._lang)
-                    child._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=0)
-                    child.show()
-                    self._child_windows.append(child)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                for sheet in chosen:
+                    if header_row == 1:
+                        frame, limits, skipped = self._read_measurement(path, sheet)
+                        if not limits:
+                            ir_frame, ir_limits = read_insight_raw_sheet(path, sheet, header_row, return_limits=True)
+                            if ir_limits or len(ir_frame) > len(frame):
+                                frame, limits, skipped = ir_frame, ir_limits, 0
+                    else:
+                        frame, limits = read_insight_raw_sheet(path, sheet, header_row, return_limits=True)
+                        skipped = 0
+                    if len(chosen) == 1:
+                        self._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=skipped)
+                    else:
+                        child = AutoChartingWindow(language=self._lang)
+                        child._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=skipped)
+                        child.show()
+                        self._child_windows.append(child)
+            finally:
+                QApplication.restoreOverrideCursor()
         except Exception as exc:
             self._error(str(exc))
 
@@ -1216,27 +1329,38 @@ class AutoChartingWindow(QMainWindow):
         self._sheet_limits = dict(limits or {})
         self.btn_auto_fill_specs.setVisible(bool(self._sheet_limits))
         self.btn_export_mapped_excel.setEnabled(True)
-        self.data_label.setText(f"{path.name} — {sheet} ({len(frame):,})")
+        self._set_file_badge(self.data_label, f"{path.name} — {sheet} ({len(frame):,})")
         self._selected_column_set.clear()
         self._refresh_controls()
         extra = self._t("status_skipped_limits", n=skipped_limit_rows) if skipped_limit_rows else ""
-        self._progress(100, self._t("status_loaded_rows", rows=len(frame), sheet=sheet, extra=extra))
+        kw = dict(rows=len(frame), sheet=sheet, extra=extra)
+        self._progress(100, self._t("status_loaded_rows", **kw), status_key="status_loaded_rows", status_kwargs=kw, level="ok")
 
     def open_mapping(self) -> None:
         try:
             path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_map"), "", "Excel (*.xlsx *.xlsm)")
             if not path:
                 return
-            sheets = pd.ExcelFile(path).sheet_names
+            self._progress(20, self._t("status_loading_file", name=Path(path).name), level="info")
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                sheets = pd.ExcelFile(path).sheet_names
+            finally:
+                QApplication.restoreOverrideCursor()
             sheet = sheets[0]
             if len(sheets) > 1:
-                sheet, ok = QInputDialog.getItem(self, self._t("dlg_open_map"), "Sheet:", sheets, 0, False)
+                sheet, ok = QInputDialog.getItem(self, self._t("dlg_open_map"), self._t("sheet_label"), sheets, 0, False)
                 if not ok:
                     return
-            self.mapping_data = pd.read_excel(path, sheet_name=sheet)
-            self.mapping_label.setText(f"{Path(path).name} — {sheet}")
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                self.mapping_data = pd.read_excel(path, sheet_name=sheet)
+            finally:
+                QApplication.restoreOverrideCursor()
+            self._set_file_badge(self.mapping_label, f"{Path(path).name} — {sheet}")
             self._refresh_mapping_key_combo()
-            self._progress(100, self._t("status_mapping_loaded", rows=len(self.mapping_data)))
+            kw = dict(rows=len(self.mapping_data))
+            self._progress(100, self._t("status_mapping_loaded", **kw), status_key="status_mapping_loaded", status_kwargs=kw, level="ok")
         except Exception as exc:
             self._error(str(exc))
 
@@ -1245,8 +1369,13 @@ class AutoChartingWindow(QMainWindow):
             path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_bm"), "", "Excel (*.xlsx *.xlsm)")
             if not path:
                 return
+            self._progress(20, self._t("status_loading_file", name=Path(path).name), level="info")
             self.bm_path = Path(path)
-            sheets = get_bm_sheet_names(path)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                sheets = get_bm_sheet_names(path)
+            finally:
+                QApplication.restoreOverrideCursor()
             default_idx = next((i for i, s in enumerate(sheets) if s.strip().casefold() == "fatp"), 0)
             self.bm_sheet_combo.blockSignals(True)
             self.bm_sheet_combo.clear()
@@ -1265,23 +1394,28 @@ class AutoChartingWindow(QMainWindow):
             path = str(self.bm_path)
             sheet = self.bm_sheet_combo.currentText()
             mode = self.bm_mode_combo.currentData() or "table2"
-            struct = detect_bm_structure(path, sheet)
-            self._bm_structure = struct
-            if mode == "table1":
-                bm_df, cfg_col, meta = parse_build_matrix_table1(path, sheet)
-            else:
-                bm_df, cfg_col, meta = parse_build_matrix_table2(path, sheet)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                struct = detect_bm_structure(path, sheet)
+                self._bm_structure = struct
+                if mode == "table1":
+                    bm_df, cfg_col, meta = parse_build_matrix_table1(path, sheet)
+                else:
+                    bm_df, cfg_col, meta = parse_build_matrix_table2(path, sheet)
+            finally:
+                QApplication.restoreOverrideCursor()
             self.bm_data = bm_df
             self._bm_config_col = cfg_col or "Config"
-            self.bm_label.setText(f"{self.bm_path.name} — {sheet} ({len(bm_df)})")
+            self._set_file_badge(self.bm_label, f"{self.bm_path.name} — {sheet} ({len(bm_df)})")
             t1_n = len(struct.get("table1_attributes", []))
             t2_n = len(struct.get("table2_components", []))
             n_cfg = len(struct.get("configs", []))
             self.lbl_bm_structure.setText(
-                f"Sheet '{sheet}' | Table 1: {t1_n} attr rows × {n_cfg} configs | Table 2: {t2_n} components × {n_cfg} configs"
+                self._t("bm_structure_fmt", sheet=sheet, t1=t1_n, t2=t2_n, cfg=n_cfg)
             )
             self._refresh_bm_config_combo()
-            self._progress(100, self._t("status_bm_loaded", rows=len(self.bm_data), cols=len(self.bm_data.columns)))
+            kw = dict(rows=len(self.bm_data), cols=len(self.bm_data.columns))
+            self._progress(100, self._t("status_bm_loaded", **kw), status_key="status_bm_loaded", status_kwargs=kw, level="ok")
         except Exception as exc:
             self._error(str(exc))
 
@@ -1452,6 +1586,7 @@ class AutoChartingWindow(QMainWindow):
         if self.measurement_data is None or self.mapping_data is None:
             self._error(self._t("err_load_both_first"))
             return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             self.data, self.mapping_info = auto_map_units(
                 self.measurement_data,
@@ -1467,31 +1602,26 @@ class AutoChartingWindow(QMainWindow):
             matched_n = int(self.mapping_info["matched_rows"])
             rate_pct = float(self.mapping_info["match_rate_pct"])
             if matched_n == 0:
-                self._progress(100, self._t("status_mapping_zero"), level="error")
+                self._progress(100, self._t("status_mapping_zero"), status_key="status_mapping_zero", level="error")
             elif rate_pct < 50.0:
-                self._progress(
-                    100,
-                    self._t("status_mapping_low", matched=matched_n, total=self.mapping_info["unit_rows"], rate=rate_pct),
-                    level="warning",
-                )
+                kw = dict(matched=matched_n, total=self.mapping_info["unit_rows"], rate=rate_pct)
+                self._progress(100, self._t("status_mapping_low", **kw), status_key="status_mapping_low", status_kwargs=kw, level="warning")
             else:
-                self._progress(
-                    100,
-                    self._t(
-                        "status_mapped",
-                        matched=matched_n,
-                        total=self.mapping_info["unit_rows"],
-                        rate=rate_pct,
-                        fuzzy=self.mapping_info["fuzzy_matches"],
-                    ),
-                    level="ok",
+                kw = dict(
+                    matched=matched_n,
+                    total=self.mapping_info["unit_rows"],
+                    rate=rate_pct,
+                    fuzzy=self.mapping_info["fuzzy_matches"],
                 )
+                self._progress(100, self._t("status_mapped", **kw), status_key="status_mapped", status_kwargs=kw, level="ok")
         except Exception as exc:
             self._error(str(exc))
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def run_build_matrix_bridge(self) -> None:
         if self.data is None or self.bm_data is None:
-            self._error("Load measurement/mapping data and Build Matrix first.")
+            self._error(self._t("err_load_bm_first"))
             return
         try:
             cfg_col = self.bm_config_key.currentText() or detect_config_column(self.data)
@@ -1503,31 +1633,39 @@ class AutoChartingWindow(QMainWindow):
             )
             self._bm_added_cols |= set(bm_info.get("bm_columns", []))
             self._refresh_controls()
+            kw = dict(
+                matched=bm_info["matched_rows"],
+                total=bm_info["unit_rows"],
+                rate=bm_info["match_rate_pct"],
+                cols=len(bm_info["bm_columns"]),
+            )
             self._progress(
                 100,
-                self._t(
-                    "status_bm_bridged",
-                    matched=bm_info["matched_rows"],
-                    total=bm_info["unit_rows"],
-                    rate=bm_info["match_rate_pct"],
-                    cols=len(bm_info["bm_columns"]),
-                ),
+                self._t("status_bm_bridged", **kw),
+                status_key="status_bm_bridged",
+                status_kwargs=kw,
+                level="ok",
             )
         except Exception as exc:
             self._error(str(exc))
 
     def export_mapped_excel(self) -> None:
         if self.data is None or self.data.empty:
-            self._error("Load measurement data first.")
+            self._error(self._t("err_load_meas_first"))
             return
         default_name = f"{self.workbook_path.stem}_mapped.xlsx" if self.workbook_path else "mapped_data.xlsx"
-        path, _ = QFileDialog.getSaveFileName(self, "Export Mapped Excel", default_name, "Excel (*.xlsx)")
+        path, _ = QFileDialog.getSaveFileName(self, self._t("bm_export_mapped"), default_name, "Excel (*.xlsx)")
         if not path:
             return
         try:
-            out = self.data.copy()
-            out.to_excel(path, index=False)
-            self._progress(100, f"Exported mapped Excel ({len(out):,} rows) -> {Path(path).name}")
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                out = self.data.copy()
+                out.to_excel(path, index=False)
+            finally:
+                QApplication.restoreOverrideCursor()
+            kw = dict(rows=len(out), name=Path(path).name)
+            self._progress(100, self._t("status_exported_mapped", **kw), status_key="status_exported_mapped", status_kwargs=kw, level="ok")
         except Exception as exc:
             self._error(str(exc))
 
@@ -1619,7 +1757,9 @@ class AutoChartingWindow(QMainWindow):
 
     def _mark_ready(self, *_) -> None:
         if self.data is not None:
-            self.status.setText(self._t("status_selection_changed"))
+            self._last_status_key = "status_selection_changed"
+            self._last_status_kwargs = {}
+            set_status_message(self.status, self._t("status_selection_changed"), "info")
 
     def _checked_charts(self) -> list[str]:
         result = []
@@ -1653,8 +1793,9 @@ class AutoChartingWindow(QMainWindow):
             self._error(self._t("err_select_chart"))
             return
 
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            self._progress(15, "Computing specifications & filters…")
+            self._progress(15, self._t("status_computing"), level="info")
             is_multi = self.multi_mode.isChecked()
             usl = None if is_multi else self._number(self.usl)
             target = None if is_multi else self._number(self.target)
@@ -1708,7 +1849,7 @@ class AutoChartingWindow(QMainWindow):
             self._chart_names = list(charts)
             self._page = 0
 
-            self._progress(45, "Calculating statistics & commonality…")
+            self._progress(45, self._t("status_calculating"), level="info")
             self._last_stats, self._last_overall = analyze_measurements(filtered, cols, usl, lsl, specs=specs)
             self._last_summary = vendor_commonality_summary(filtered, cols, vendor, facet, usl, lsl, specs=specs)
             self._last_failures = (
@@ -1730,7 +1871,7 @@ class AutoChartingWindow(QMainWindow):
             unit_sns = filtered[key].astype(str).str.strip().tolist() if key and key in filtered.columns else []
             self.highlight_card.set_available_units(unit_sns)
 
-            self._progress(75, "Rendering high-DPI charts…")
+            self._progress(75, self._t("status_rendering"), level="info")
             self._render_composed_chart_data(None)
 
             filtered_vals = filtered[cols].apply(pd.to_numeric, errors="coerce")
@@ -1750,6 +1891,8 @@ class AutoChartingWindow(QMainWindow):
             self._progress(100, self._t("status_charts_ready", **status_kw), status_key="status_charts_ready", status_kwargs=status_kw)
         except Exception as exc:
             self._error(str(exc))
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def _render_composed_chart_data(self, selected_fail_sns: list[str] | None) -> None:
         source = self._full_filtered_data
@@ -1834,10 +1977,10 @@ class AutoChartingWindow(QMainWindow):
         if pixmap is None:
             pixmap = figure_to_pixmap(fig, dpi=180)
             self._pixmap_cache[name] = pixmap
-        self.chart_view.set_figure(fig, dpi=180, animate=animate)
-        self.page_label.setText(
-            self._t("chart_page_fmt", idx=self._page + 1, total=len(self._chart_names), name=self._t(f"chart_{name}"))
-        )
+        self.chart_view.set_figure(fig, dpi=180, animate=animate, pixmap=pixmap)
+        page_txt = self._t("chart_page_fmt", idx=self._page + 1, total=len(self._chart_names), name=self._t(f"chart_{name}"))
+        self.page_label.setText(page_txt)
+        self.page_label.setToolTip(page_txt)
 
     def show_page(self, delta: int) -> None:
         if not self._chart_names:
@@ -1860,11 +2003,24 @@ class AutoChartingWindow(QMainWindow):
             return
         selected = self._selected_fail_sns()
         self._render_composed_chart_data(selected or None)
-        if selected and self._full_filtered_data is not None and self._chart_context is not None:
+        if self._full_filtered_data is not None and self._chart_context is not None:
             vals = self._full_filtered_data[self._chart_context["columns"]].apply(pd.to_numeric, errors="coerce")
             fail_mask = compute_row_fail_mask(vals, self._chart_context["columns"], specs=self._chart_context["specs"])
-            n_pass = int((~fail_mask).sum())
-            self.status.setText(self._t("status_fail_overlay", passed=n_pass, sel=len(set(selected))))
+            n_total = len(self._full_filtered_data)
+            n_fail = int(fail_mask.sum())
+            n_pass = n_total - n_fail
+            if selected:
+                kw = dict(passed=n_pass, sel=len(set(selected)))
+                self._last_status_key = "status_fail_overlay"
+                self._last_status_kwargs = kw
+                set_status_message(self.status, self._t("status_fail_overlay", **kw), "info")
+            else:
+                has_spec = any(s.get("USL") is not None or s.get("LSL") is not None for s in self._chart_context["specs"])
+                yield_str = f"{(n_pass / n_total * 100):.2f}%" if (n_total and has_spec) else "N/A"
+                kw = dict(pages=len(self._chart_names), units=n_total, passed=n_pass, failed=n_fail, yield_str=yield_str)
+                self._last_status_key = "status_charts_ready"
+                self._last_status_kwargs = kw
+                set_status_message(self.status, self._t("status_charts_ready", **kw), "ok")
 
     def _clear_fail_selection(self) -> None:
         self.fail_table.clearSelection()
@@ -1917,7 +2073,7 @@ class AutoChartingWindow(QMainWindow):
                     text = str(v)
                 item = QTableWidgetItem(text)
                 if "Fail" in col_name and isinstance(v, (int, float, np.number)) and v > 0:
-                    item.setForeground(QColor("#dc2626"))
+                    item.setForeground(QColor("#f87171" if get_current_theme() == "dark" else "#dc2626"))
                 table.setItem(r, c, item)
         table.resizeColumnsToContents()
 
@@ -1986,7 +2142,9 @@ class AutoChartingWindow(QMainWindow):
             return
         opts = self._export_options()
         if opts is None:
-            self.status.setText(self._t("status_export_cancelled"))
+            self._last_status_key = "status_export_cancelled"
+            self._last_status_kwargs = {}
+            set_status_message(self.status, self._t("status_export_cancelled"), "info")
             return
         default_name = f"Cosmetic_Data_Report_{APP_VERSION_TAG}.{kind}"
         title_key = "save_pdf" if kind == "pdf" else ("save_pptx" if kind == "pptx" else "export_excel")
@@ -1998,6 +2156,7 @@ class AutoChartingWindow(QMainWindow):
         )
         if not path:
             return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             figs = self._chart_figures if opts["charts"] else {}
             summary = self._last_summary if opts["summary"] else pd.DataFrame()
@@ -2048,18 +2207,22 @@ class AutoChartingWindow(QMainWindow):
                     include_failures=opts["failures"],
                     include_data=opts["data"],
                 )
-            self._progress(100, self._t("status_exported_report", path=out))
-            answer = QMessageBox.question(
-                self,
-                self._t("dlg_open_report_title"),
-                self._t("dlg_open_report_msg", path=out),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer == QMessageBox.StandardButton.Yes:
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(out).resolve())))
         except Exception as exc:
             self._error(str(exc))
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._progress(100, self._t("status_exported_report", path=out), status_key="status_exported_report", status_kwargs=dict(path=out), level="ok")
+        answer = QMessageBox.question(
+            self,
+            self._t("dlg_open_report_title"),
+            self._t("dlg_open_report_msg", path=out),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(out).resolve())))
 
     def start_over(self) -> None:
         self.measurement_data = None
@@ -2087,12 +2250,18 @@ class AutoChartingWindow(QMainWindow):
         self._selected_column_set.clear()
         self._all_numeric_cols = []
         self._fail_selection_ready = False
+        self._last_vendor_col = ""
+        self._last_facet_col = ""
+        self._page = 0
 
-        self.data_label.setText(self._t("meas_not_loaded"))
-        self.mapping_label.setText(self._t("mapping_optional"))
-        self.bm_label.setText(self._t("bm_optional"))
+        self._set_file_badge(self.data_label, self._t("meas_not_loaded"))
+        self._set_file_badge(self.mapping_label, self._t("mapping_optional"))
+        self._set_file_badge(self.bm_label, self._t("bm_optional"))
         for combo in (self.unit_key, self.mapping_key, self.bm_config_key, self.bm_sheet_combo, self.vendor_column, self.facet_column):
+            combo.blockSignals(True)
             combo.clear()
+            combo.setProperty("_all_items", [])
+            combo.blockSignals(False)
         self.lbl_bm_structure.setText("")
         self.btn_export_mapped_excel.setEnabled(False)
         for flt in (self.unit_key_filter, self.mapping_key_filter, self.bm_config_filter):
@@ -2113,14 +2282,17 @@ class AutoChartingWindow(QMainWindow):
         self.fail_search_edit.clear()
         self.highlight_card.set_available_units([])
         self.highlight_card.clear_highlight()
+        self.chart_options_dialog.reset_style()
         self.fail_table.clear()
         self.fail_table.setRowCount(0)
         self.fail_table.setColumnCount(0)
         self.chart_view.clear_chart()
-        self.page_label.setText(self._t("chart_page_empty"))
+        empty_txt = self._t("chart_page_empty")
+        self.page_label.setText(empty_txt)
+        self.page_label.setToolTip(empty_txt)
         self._reset_stretch()
         self._update_column_counter()
-        self._progress(0, self._t("status_reset"))
+        self._progress(0, self._t("status_reset"), status_key="status_reset", level="info")
 
 
 # Compatibility alias

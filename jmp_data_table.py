@@ -155,13 +155,15 @@ class _VirtualDataFrameModel(QAbstractTableModel):
         if self._filter_text:
             needle = self._filter_text.lower()
             if self._filter_col and self._filter_col in df.columns:
-                series_str = df[self._filter_col].astype(str).str.lower()
+                s_col = df[self._filter_col]
+                series_str = s_col.astype(object).where(s_col.notna(), "").astype(str).str.lower()
                 mask &= series_str.str.contains(needle, regex=False, na=False).to_numpy()
             else:
                 text_mask = np.zeros(n_rows, dtype=bool)
                 for col in df.columns:
+                    s_col = df[col]
                     text_mask |= (
-                        df[col].astype(str).str.lower().str.contains(needle, regex=False, na=False).to_numpy()
+                        s_col.astype(object).where(s_col.notna(), "").astype(str).str.lower().str.contains(needle, regex=False, na=False).to_numpy()
                     )
                 mask &= text_mask
 
@@ -354,6 +356,11 @@ class SpecLimitsDialog(QDialog):
         self.btn_apply_filtered.setToolTip("Apply non-blank LSL / Target / USL values to all visible rows")
         self.btn_apply_filtered.clicked.connect(self._apply_to_filtered)
         quick_bar.addWidget(self.btn_apply_filtered)
+
+        self.btn_import_csv = QPushButton("Import Multi-Spec CSV…")
+        self.btn_import_csv.setToolTip("Load Start Point / End Point / USL / Target / LSL from a CSV file")
+        self.btn_import_csv.clicked.connect(self._on_import_multi_spec_csv)
+        quick_bar.addWidget(self.btn_import_csv)
         quick_bar.addStretch(1)
 
         lay.addLayout(quick_bar)
@@ -410,7 +417,7 @@ class SpecLimitsDialog(QDialog):
 
             fail_item = QTableWidgetItem(str(fail_map.get(col, 0)))
             fail_item.setFlags(fail_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            fail_item.setTextAlignment(int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+            fail_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.table.setItem(r, 4, fail_item)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
@@ -473,6 +480,110 @@ class SpecLimitsDialog(QDialog):
                 else:
                     item.setText(txt)
         self._apply_filter()
+        self._refresh_fail_counts()
+
+    def _on_import_multi_spec_csv(self) -> None:
+        path_str, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import Multi-Spec CSV",
+            "",
+            "CSV Files (*.csv);;All Files (*)",
+        )
+        if not path_str:
+            return
+        try:
+            updated = self.import_multi_spec_csv(path_str)
+            QMessageBox.information(
+                self,
+                "Spec Limits",
+                f"Applied spec limits to {updated} column(s) from {Path(path_str).name}.",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Spec Limits", f"Failed to import multi-spec CSV:\n{exc}")
+
+    def import_multi_spec_csv(self, csv_path: str | Path) -> int:
+        """Import Start Point / End Point / USL / Target / LSL ranges from CSV into the dialog table."""
+        spec_df = pd.read_csv(csv_path)
+        col_lookup = {str(c).strip().casefold(): str(c) for c in spec_df.columns}
+        start_key = col_lookup.get("start point") or col_lookup.get("start") or col_lookup.get("column")
+        end_key = col_lookup.get("end point") or col_lookup.get("end") or start_key
+        if not start_key:
+            raise ValueError("CSV must contain a 'Start Point' (or 'Column') column.")
+
+        usl_key = col_lookup.get("usl")
+        tgt_key = col_lookup.get("target") or col_lookup.get("nominal")
+        lsl_key = col_lookup.get("lsl")
+
+        row_by_col: dict[str, int] = {}
+        ordered_cols: list[str] = []
+        for r in range(self.table.rowCount()):
+            col_item = self.table.item(r, 0)
+            if col_item is not None:
+                cname = col_item.text()
+                row_by_col[cname] = r
+                ordered_cols.append(cname)
+
+        pos_map = {c: i for i, c in enumerate(ordered_cols)}
+        updated = 0
+        for _, row in spec_df.iterrows():
+            s_pt = "" if pd.isna(row.get(start_key)) else str(row.get(start_key)).strip()
+            e_pt = "" if pd.isna(row.get(end_key)) else str(row.get(end_key)).strip()
+            if not s_pt:
+                continue
+            if not e_pt:
+                e_pt = s_pt
+            if s_pt in pos_map and e_pt in pos_map:
+                lo, hi = sorted((pos_map[s_pt], pos_map[e_pt]))
+                targets = ordered_cols[lo : hi + 1]
+            elif s_pt in pos_map:
+                targets = [s_pt]
+            else:
+                continue
+
+            lsl_v = self._parse_float("" if not lsl_key or pd.isna(row.get(lsl_key)) else str(row.get(lsl_key)))
+            tgt_v = self._parse_float("" if not tgt_key or pd.isna(row.get(tgt_key)) else str(row.get(tgt_key)))
+            usl_v = self._parse_float("" if not usl_key or pd.isna(row.get(usl_key)) else str(row.get(usl_key)))
+            for cname in targets:
+                r = row_by_col[cname]
+                for col_idx, val in ((1, lsl_v), (2, tgt_v), (3, usl_v)):
+                    txt = "" if val is None else f"{val:g}"
+                    item = self.table.item(r, col_idx)
+                    if item is None:
+                        self.table.setItem(r, col_idx, QTableWidgetItem(txt))
+                    else:
+                        item.setText(txt)
+                updated += 1
+
+        self._apply_filter()
+        self._refresh_fail_counts()
+        return updated
+
+    def _refresh_fail_counts(self) -> None:
+        active_df = self._model.active_dataframe()
+        for r in range(self.table.rowCount()):
+            col_item = self.table.item(r, 0)
+            fail_item = self.table.item(r, 4)
+            if col_item is None or fail_item is None:
+                continue
+            col = col_item.text()
+            if col not in active_df.columns:
+                fail_item.setText("0")
+                continue
+            try:
+                lsl = self._parse_float(self.table.item(r, 1).text() if self.table.item(r, 1) else "")
+                usl = self._parse_float(self.table.item(r, 3).text() if self.table.item(r, 3) else "")
+            except ValueError:
+                continue
+            if lsl is None and usl is None:
+                fail_item.setText("0")
+                continue
+            vals = pd.to_numeric(active_df[col], errors="coerce").dropna()
+            fail_mask = pd.Series(False, index=vals.index)
+            if lsl is not None:
+                fail_mask |= vals < lsl
+            if usl is not None:
+                fail_mask |= vals > usl
+            fail_item.setText(str(int(fail_mask.sum())))
 
     def copy_selection(self) -> None:
         """Copy selected cells as rectangular TSV text to the system clipboard."""
@@ -537,22 +648,29 @@ class SpecLimitsDialog(QDialog):
                 else:
                     item.setText(val.strip())
         self._apply_filter()
+        self._refresh_fail_counts()
 
     @staticmethod
     def _parse_float(text: str) -> float | None:
         cleaned = text.strip()
         if not cleaned:
             return None
-        return float(cleaned)
+        val = float(cleaned)
+        if not np.isfinite(val):
+            raise ValueError("Non-finite value")
+        return val
 
     def _on_save(self) -> None:
         new_specs: dict[str, dict[str, float | None]] = {}
         for r in range(self.table.rowCount()):
-            col = self.table.item(r, 0).text()
+            col_item = self.table.item(r, 0)
+            if col_item is None:
+                continue
+            col = col_item.text()
             try:
-                lsl = self._parse_float(self.table.item(r, 1).text())
-                target = self._parse_float(self.table.item(r, 2).text())
-                usl = self._parse_float(self.table.item(r, 3).text())
+                lsl = self._parse_float(self.table.item(r, 1).text() if self.table.item(r, 1) else "")
+                target = self._parse_float(self.table.item(r, 2).text() if self.table.item(r, 2) else "")
+                usl = self._parse_float(self.table.item(r, 3).text() if self.table.item(r, 3) else "")
             except ValueError:
                 QMessageBox.warning(self, "Spec Limits", f"Invalid numeric limit for column '{col}'.")
                 return

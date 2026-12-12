@@ -49,6 +49,17 @@ def _detect_column_type(series: pd.Series) -> str:
     return "Character"
 
 
+def _to_finite_float(val: object) -> float | None:
+    """Convert val to a finite float, returning None for None/NaN/Inf/invalid."""
+    if val is None:
+        return None
+    try:
+        fv = float(val)
+    except (TypeError, ValueError):
+        return None
+    return fv if np.isfinite(fv) else None
+
+
 def _extract_spec_bounds(
     spec: dict[str, float | None] | None,
 ) -> tuple[float | None, float | None, float | None]:
@@ -63,9 +74,9 @@ def _extract_spec_bounds(
         else spec.get("target", spec.get("Nominal", spec.get("nominal")))
     )
     return (
-        float(lsl) if lsl is not None else None,
-        float(target) if target is not None else None,
-        float(usl) if usl is not None else None,
+        _to_finite_float(lsl),
+        _to_finite_float(target),
+        _to_finite_float(usl),
     )
 
 
@@ -93,7 +104,7 @@ class JMPDataTableModel(QObject):
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
-        self.df: pd.DataFrame = df.copy() if df is not None else pd.DataFrame()
+        self.df: pd.DataFrame = df.reset_index(drop=True).copy() if df is not None else pd.DataFrame()
         self.name: str = name
         self.source_info: str = source_info
         self.specs_by_col: dict[str, dict[str, float | None]] = (
@@ -326,6 +337,7 @@ def stack_dataframe(
         kept_non_stacked = [c for c in all_non_stacked if c in requested]
     else:
         kept_non_stacked = all_non_stacked
+    kept_non_stacked = [c for c in kept_non_stacked if c not in (data_col, label_col)]
 
     if not valid_stack_cols or len(df) == 0:
         empty_cols = (

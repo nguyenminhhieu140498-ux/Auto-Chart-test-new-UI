@@ -80,6 +80,7 @@ class AxisSettings:
     label_orientation: str = "Automatic"  # "Automatic" | "Horizontal" | "Vertical" | "Slanted"
     ref_lines: list[ReferenceLineSpec] = field(default_factory=list)
     value_order: list[str] = field(default_factory=list)
+    value_labels: dict[str, str] = field(default_factory=dict)
     show_tick_labels: bool = True
     wrap_lines: int = 4
 
@@ -598,6 +599,7 @@ class JMPAxisSettingsDialog(QDialog):
             label_orientation=self.cb_orient.currentText(),
             ref_lines=[ReferenceLineSpec(**vars(r)) for r in self._ref_lines],
             value_order=list(self._settings.value_order),
+            value_labels=dict(self._settings.value_labels),
             show_tick_labels=self._settings.show_tick_labels,
             wrap_lines=self._settings.wrap_lines,
         )
@@ -1074,7 +1076,8 @@ class JMPXAxisSettingsDialog(QDialog):
         for i, val in enumerate(ordered):
             v_item = QTableWidgetItem(val)
             v_item.setFlags(v_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            l_item = QTableWidgetItem(val)
+            lbl = self._settings.value_labels.get(val, val)
+            l_item = QTableWidgetItem(lbl)
             self.tbl_labels.setItem(i, 0, v_item)
             self.tbl_labels.setItem(i, 1, l_item)
 
@@ -1121,6 +1124,15 @@ class JMPXAxisSettingsDialog(QDialog):
     def get_settings(self) -> AxisSettings:
         s = self._settings
         show_lbl = self.chk_show_tick_labels.isChecked()
+        val_labels: dict[str, str] = {}
+        for r in range(self.tbl_labels.rowCount()):
+            v_it = self.tbl_labels.item(r, 0)
+            l_it = self.tbl_labels.item(r, 1)
+            if v_it is not None and l_it is not None:
+                v_txt = v_it.text()
+                l_txt = l_it.text().strip()
+                if l_txt and l_txt != v_txt:
+                    val_labels[v_txt] = l_txt
         return AxisSettings(
             scale_type=s.scale_type,
             fmt=s.fmt,
@@ -1147,6 +1159,7 @@ class JMPXAxisSettingsDialog(QDialog):
             label_orientation=self.cb_orient.currentText(),
             ref_lines=[ReferenceLineSpec(**vars(r)) for r in self._ref_lines],
             value_order=list(self._value_order),
+            value_labels=val_labels,
             show_tick_labels=show_lbl,
             wrap_lines=int(self.sp_wrap_lines.value()),
         )

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+import os
 
 import numpy as np
 from PySide6.QtCore import (
@@ -14,8 +15,9 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
+from PySide6.QtGui import QBrush, QColor, QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QColorDialog,
     QDialog,
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -49,6 +52,19 @@ def figure_to_pixmap(figure, dpi: int = 180) -> QPixmap:
     data = buf.getvalue()
     image = QImage.fromData(data, "PNG")
     return QPixmap.fromImage(image)
+
+
+def _make_color_swatch_icon(hex_color: str, size: int = 13) -> QIcon:
+    """Create a crisp rounded color swatch icon for chart option color buttons."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setBrush(QColor(hex_color))
+    p.setPen(QPen(QColor("#64748b"), 1.0))
+    p.drawRoundedRect(QRectF(1.0, 1.0, size - 2.0, size - 2.0), 3.0, 3.0)
+    p.end()
+    return QIcon(pm)
 
 
 class _SmoothPixmapItem(QGraphicsPixmapItem):
@@ -168,6 +184,30 @@ class ChartPreviewView(QGraphicsView):
             "border-radius: 5px; padding: 2px 7px; font-size: 9pt; font-weight: 700;"
         )
         self._hover_pill.hide()
+        self.sync_theme()
+
+    def sync_theme(self, theme: str | None = None) -> None:
+        """Align canvas background and empty-state typography with the active light/dark theme."""
+        if theme is None:
+            app = QApplication.instance()
+            prop = app.property("_auto_charting_theme") if app is not None else None
+            if prop in ("light", "dark"):
+                theme = str(prop)
+            else:
+                theme = "dark" if self.palette().window().color().lightness() < 128 else "light"
+        is_dark = str(theme).lower() == "dark"
+        self.setBackgroundBrush(QBrush(QColor("#0f172a" if is_dark else "#f4f5f7")))
+        if is_dark:
+            self._empty_title.setStyleSheet("font-size: 13pt; font-weight: 700; color: #f1f5f9;")
+            self._empty_hint.setStyleSheet("font-size: 9.5pt; color: #94a3b8; margin-top: 6px;")
+        else:
+            self._empty_title.setStyleSheet("font-size: 13pt; font-weight: 700; color: #1f2937;")
+            self._empty_hint.setStyleSheet("font-size: 9.5pt; color: #64748b; margin-top: 6px;")
+
+    def changeEvent(self, event) -> None:
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange):
+            self.sync_theme()
+        super().changeEvent(event)
 
     def set_empty_text(self, title: str, hint: str) -> None:
         self._empty_title.setText(title)
@@ -196,11 +236,12 @@ class ChartPreviewView(QGraphicsView):
         self._position_overlay()
         self.zoomChanged.emit(1.0, self._fit_mode)
 
-    def set_figure(self, figure, dpi: int = 180, *, animate: bool = True) -> None:
+    def set_figure(self, figure, dpi: int = 180, *, animate: bool = True, pixmap: QPixmap | None = None) -> None:
         """Render Figure to pixmap and store hit-test geometry for interactive unit selection & hover."""
         self._figure = figure
         self._figure_dpi = dpi
-        pixmap = figure_to_pixmap(figure, dpi=dpi)
+        if pixmap is None or pixmap.isNull():
+            pixmap = figure_to_pixmap(figure, dpi=dpi)
         self._tight_bbox_px = None
         try:
             canvas = figure.canvas
@@ -247,6 +288,9 @@ class ChartPreviewView(QGraphicsView):
 
     def _play_fade_in(self) -> None:
         if self._pixmap_item is None:
+            return
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen" or QGuiApplication.platformName() == "offscreen":
+            self._clear_fade_effect()
             return
         effect = QGraphicsOpacityEffect()
         effect.setOpacity(0.18)
@@ -304,17 +348,17 @@ class ChartPreviewView(QGraphicsView):
             self._fit_mode = False
             self.zoomChanged.emit(self._current_scale, False)
 
-    def zoom_actual_size(self) -> None:
-        """Zoom smoothly to 100% (1:1 crisp visual scale, DPR-adjusted)."""
+    def zoom_actual_size(self, *, animated: bool = True) -> None:
+        """Zoom smoothly to 100% (1:1 crisp visual scale)."""
         if not self.has_chart:
             return
         self._fit_mode = False
-        dpr = max(1.0, float(self.devicePixelRatioF()))
-        # Rendered at 240 DPI (~2.5x 96dpi screen); 0.55x gives crisp 100% logical viewing scale
-        logical_100 = min(1.0, 1.0 / max(1.0, dpr * 0.85))
         self._zoom_anchor_scene = None
         self._zoom_anchor_view = None
-        self._animate_to_scale(logical_100)
+        if animated:
+            self._animate_to_scale(1.0)
+        else:
+            self._set_scale_immediate(1.0)
 
     def zoom_by(self, factor: float, *, animated: bool = True, anchor_view_pos: QPointF | None = None) -> None:
         """Zoom smoothly by multiplicative factor (e.g., 1.25 to zoom in, 0.8 to zoom out)."""
@@ -726,6 +770,7 @@ class JMPChartControlsBar(QFrame):
         hl_inp_row = QHBoxLayout()
         hl_inp_row.setSpacing(4)
         self.hl_search_edit = QLineEdit()
+        self.hl_search_edit.setClearButtonEnabled(True)
         self.hl_search_edit.setPlaceholderText(tr("jmp_hl_search_ph", lang))
         self.hl_search_edit.textChanged.connect(self._filter_unit_list)
         self.hl_search_edit.returnPressed.connect(self._apply_sn_text_highlight)
@@ -781,7 +826,7 @@ class JMPChartControlsBar(QFrame):
 
     @staticmethod
     def _update_color_btn(btn: QPushButton, hex_color: str) -> None:
-        btn.setStyleSheet(f"border-left: 6px solid {hex_color}; padding-left: 6px;")
+        btn.setIcon(_make_color_swatch_icon(hex_color))
 
     def _pick_color(self, kind: str) -> None:
         cur = self._pass_color if kind == "pass" else (self._fail_color if kind == "fail" else self._hl_color)
@@ -958,9 +1003,11 @@ class UnitHighlightCard(QFrame):
         self.lbl_hl_units.setObjectName("sectionHeader")
         self.btn_hl_apply = QPushButton(tr("jmp_hl_apply", lang))
         self.btn_hl_apply.setObjectName("miniLinkButton")
+        self.btn_hl_apply.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_hl_apply.clicked.connect(self._apply_sn_text_highlight)
         self.btn_hl_none = QPushButton(tr("jmp_hl_none", lang))
         self.btn_hl_none.setObjectName("miniLinkButton")
+        self.btn_hl_none.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_hl_none.clicked.connect(self.clear_highlight)
         hdr.addWidget(self.lbl_hl_units)
         hdr.addStretch(1)
@@ -969,12 +1016,14 @@ class UnitHighlightCard(QFrame):
         layout.addLayout(hdr)
 
         self.hl_search_edit = QLineEdit()
+        self.hl_search_edit.setClearButtonEnabled(True)
         self.hl_search_edit.setPlaceholderText(tr("jmp_hl_search_ph", lang))
         self.hl_search_edit.textChanged.connect(self._filter_unit_list)
         self.hl_search_edit.returnPressed.connect(self._apply_sn_text_highlight)
         layout.addWidget(self.hl_search_edit)
 
         self.lbl_hl_unit = QLabel("")
+        self.lbl_hl_unit.setWordWrap(True)
         self.lbl_hl_unit.setStyleSheet("font-weight: 700; color: #d97706;")
         self.lbl_hl_unit.setVisible(False)
         layout.addWidget(self.lbl_hl_unit)
@@ -1113,11 +1162,18 @@ class ChartOptionsDialog(QDialog):
         self.y_minor_spin = QSpinBox()
         self.y_minor_spin.setRange(0, 10)
         self.y_minor_spin.setValue(0)
+        self.y_minor_spin.setMaximumWidth(84)
         ax_form.addRow(self.lbl_ymin, self.y_min_edit)
         ax_form.addRow(self.lbl_ymax, self.y_max_edit)
         ax_form.addRow(self.lbl_ystep, self.y_step_edit)
         ax_form.addRow(self.lbl_minor, self.y_minor_spin)
         root.addWidget(self.grp_axis)
+
+        self.lbl_validation = QLabel("")
+        self.lbl_validation.setWordWrap(True)
+        self.lbl_validation.setStyleSheet("color: #dc2626; font-size: 8.5pt; font-weight: 600;")
+        self.lbl_validation.hide()
+        root.addWidget(self.lbl_validation)
 
         # Colors group
         self.grp_colors = QGroupBox("Colors")
@@ -1176,7 +1232,7 @@ class ChartOptionsDialog(QDialog):
         self.btn_apply.setObjectName("primaryButton")
         self.btn_reset = QPushButton()
         self.btn_close = QPushButton()
-        self.btn_apply.clicked.connect(self.styleChanged.emit)
+        self.btn_apply.clicked.connect(self._on_apply_clicked)
         self.btn_reset.clicked.connect(self.reset_style)
         self.btn_close.clicked.connect(self.hide)
         btn_row.addStretch(1)
@@ -1189,7 +1245,39 @@ class ChartOptionsDialog(QDialog):
 
     @staticmethod
     def _update_color_btn(btn: QPushButton, hex_color: str) -> None:
-        btn.setStyleSheet(f"border-left: 6px solid {hex_color}; padding-left: 8px;")
+        btn.setIcon(_make_color_swatch_icon(hex_color))
+
+    def _on_apply_clicked(self) -> None:
+        if not self._validate_axis_inputs():
+            return
+        self.styleChanged.emit()
+
+    def _validate_axis_inputs(self) -> bool:
+        parsed: dict[str, float | None] = {}
+        for name, edit in (("min", self.y_min_edit), ("max", self.y_max_edit), ("step", self.y_step_edit)):
+            txt = edit.text().strip()
+            if not txt:
+                parsed[name] = None
+                continue
+            try:
+                val = float(txt)
+                if not np.isfinite(val):
+                    raise ValueError
+                parsed[name] = val
+            except ValueError:
+                self.lbl_validation.setText(tr("opt_invalid_axis", self._lang))
+                self.lbl_validation.show()
+                return False
+        if parsed["min"] is not None and parsed["max"] is not None and parsed["min"] >= parsed["max"]:
+            self.lbl_validation.setText(tr("opt_invalid_axis", self._lang))
+            self.lbl_validation.show()
+            return False
+        if parsed["step"] is not None and parsed["step"] <= 0:
+            self.lbl_validation.setText(tr("opt_invalid_axis", self._lang))
+            self.lbl_validation.show()
+            return False
+        self.lbl_validation.hide()
+        return True
 
     def _pick_color(self, kind: str) -> None:
         cur = self._pass_color if kind == "pass" else (self._fail_color if kind == "fail" else self._hl_color)
@@ -1211,6 +1299,12 @@ class ChartOptionsDialog(QDialog):
     def apply_language(self, lang: str) -> None:
         self._lang = lang
         self.setWindowTitle(tr("chart_options_title", lang))
+        self.grp_axis.setTitle(tr("opt_yaxis_group", lang))
+        self.grp_colors.setTitle(tr("opt_colors_group", lang))
+        auto_ph = tr("opt_auto_ph", lang)
+        self.y_min_edit.setPlaceholderText(auto_ph)
+        self.y_max_edit.setPlaceholderText(auto_ph)
+        self.y_step_edit.setPlaceholderText(auto_ph)
         self.lbl_ymin.setText(tr("jmp_ymin", lang))
         self.lbl_ymax.setText(tr("jmp_ymax", lang))
         self.lbl_ystep.setText(tr("jmp_ystep", lang))
@@ -1225,6 +1319,8 @@ class ChartOptionsDialog(QDialog):
         self.btn_close.setText(tr("btn_close", lang))
         if "Per Factor" in self._stat_checks:
             self._stat_checks["Per Factor"].setText(tr("jmp_per_factor", lang))
+        if self.lbl_validation.isVisible():
+            self.lbl_validation.setText(tr("opt_invalid_axis", lang))
 
     def reset_style(self) -> None:
         self.y_min_edit.clear()
@@ -1232,6 +1328,7 @@ class ChartOptionsDialog(QDialog):
         self.y_step_edit.clear()
         self.y_minor_spin.setValue(0)
         self.mean_decimals_spin.setValue(2)
+        self.lbl_validation.hide()
         self._pass_color = "#3b82f6"
         self._fail_color = "#dc2626"
         self._hl_color = "#f59e0b"

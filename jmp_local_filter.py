@@ -1,6 +1,7 @@
 """JMP-style Local Data Filter panel with Character value toggles, Numeric Min/Max, and AND/OR groups."""
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -126,11 +127,13 @@ class _FilterCard(QFrame):
         body_layout.setSpacing(4)
 
         if col_type == "Numeric":
-            num = pd.to_numeric(series, errors="coerce").dropna()
+            raw_num = pd.to_numeric(series, errors="coerce")
+            num = raw_num[np.isfinite(raw_num.to_numpy(dtype=float, na_value=np.nan))]
             min_v = float(num.min()) if len(num) else 0.0
             max_v = float(num.max()) if len(num) else 0.0
             span = max(abs(max_v - min_v), 1e-6)
-            step = max(span / 20.0, 1e-4)
+            decimals = 6 if span < 0.05 else 4
+            step = max(span / 20.0, 1e-6 if span < 0.05 else 1e-4)
 
             grid = QGridLayout()
             grid.setContentsMargins(0, 0, 0, 0)
@@ -139,7 +142,7 @@ class _FilterCard(QFrame):
             lbl_min = QLabel("Min")
             lbl_min.setStyleSheet("font-size: 11px; color: #475569;")
             self._min_spin = QDoubleSpinBox()
-            self._min_spin.setDecimals(4)
+            self._min_spin.setDecimals(decimals)
             self._min_spin.setRange(-1e12, 1e12)
             self._min_spin.setSingleStep(step)
             self._min_spin.setValue(min_v)
@@ -148,7 +151,7 @@ class _FilterCard(QFrame):
             lbl_max = QLabel("Max")
             lbl_max.setStyleSheet("font-size: 11px; color: #475569;")
             self._max_spin = QDoubleSpinBox()
-            self._max_spin.setDecimals(4)
+            self._max_spin.setDecimals(decimals)
             self._max_spin.setRange(-1e12, 1e12)
             self._max_spin.setSingleStep(step)
             self._max_spin.setValue(max_v)
@@ -161,6 +164,8 @@ class _FilterCard(QFrame):
             body_layout.addLayout(grid)
         else:
             unique_vals = sorted({str(v) for v in series.dropna()})
+            self._all_unique_vals = unique_vals
+            self._selected_values: set[str] = set()
             display_vals = unique_vals[:60]
 
             self._val_search = QLineEdit()
@@ -169,22 +174,16 @@ class _FilterCard(QFrame):
             self._val_search.textChanged.connect(self._filter_value_buttons)
             body_layout.addWidget(self._val_search)
 
-            grid = QGridLayout()
-            grid.setContentsMargins(0, 0, 0, 0)
-            grid.setSpacing(3)
-            for idx, val in enumerate(display_vals):
-                btn = QPushButton(val)
-                btn.setObjectName("valBtn")
-                btn.setCheckable(True)
-                btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-                btn.toggled.connect(lambda _checked: self.changed.emit())
-                self._value_buttons.append(btn)
-                grid.addWidget(btn, idx // 2, idx % 2)
-            body_layout.addLayout(grid)
+            self._val_grid = QGridLayout()
+            self._val_grid.setContentsMargins(0, 0, 0, 0)
+            self._val_grid.setSpacing(3)
+            self._rebuild_value_buttons(display_vals)
+            body_layout.addLayout(self._val_grid)
+            self._more_lbl: QLabel | None = None
             if len(unique_vals) > 60:
-                more_lbl = QLabel(f"... +{len(unique_vals) - 60} more values")
-                more_lbl.setStyleSheet("font-size: 10px; color: #64748b;")
-                body_layout.addWidget(more_lbl)
+                self._more_lbl = QLabel(f"... +{len(unique_vals) - 60} more values (use search)")
+                self._more_lbl.setStyleSheet("font-size: 10px; color: #64748b;")
+                body_layout.addWidget(self._more_lbl)
 
         root.addWidget(self._body)
 
@@ -207,8 +206,41 @@ class _FilterCard(QFrame):
         self._range_modified = True
         self.changed.emit()
 
+    def _rebuild_value_buttons(self, vals: list[str]) -> None:
+        for btn in self._value_buttons:
+            self._val_grid.removeWidget(btn)
+            btn.deleteLater()
+        self._value_buttons.clear()
+        for idx, val in enumerate(vals):
+            btn = QPushButton(val)
+            btn.setObjectName("valBtn")
+            btn.setCheckable(True)
+            if val in self._selected_values:
+                btn.setChecked(True)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            btn.toggled.connect(lambda checked, v=val: self._on_val_toggled(v, checked))
+            self._value_buttons.append(btn)
+            self._val_grid.addWidget(btn, idx // 2, idx % 2)
+
+    def _on_val_toggled(self, val: str, checked: bool) -> None:
+        if checked:
+            self._selected_values.add(val)
+        else:
+            self._selected_values.discard(val)
+        self.changed.emit()
+
     def _filter_value_buttons(self, text: str) -> None:
         query = text.strip().lower()
+        all_vals = getattr(self, "_all_unique_vals", [])
+        if len(all_vals) > 60:
+            matches = [v for v in all_vals if not query or query in v.lower()]
+            shown = matches[:60]
+            self._rebuild_value_buttons(shown)
+            if getattr(self, "_more_lbl", None) is not None:
+                rem = max(0, len(matches) - 60)
+                self._more_lbl.setVisible(rem > 0)
+                self._more_lbl.setText(f"... +{rem} more matching values")
+            return
         for btn in self._value_buttons:
             btn.setVisible(not query or query in btn.text().lower())
 
@@ -222,9 +254,13 @@ class _FilterCard(QFrame):
             s = pd.to_numeric(df[self.col_name], errors="coerce")
             lo = self._min_spin.value()
             hi = self._max_spin.value()
+            if lo > hi:
+                lo, hi = hi, lo
             return ((s >= lo) & (s <= hi)).fillna(False)
 
-        selected = {b.text() for b in self._value_buttons if b.isChecked()}
+        selected = set(getattr(self, "_selected_values", set())) | {
+            b.text() for b in self._value_buttons if b.isChecked()
+        }
         if not selected:
             return pd.Series(True, index=df.index, dtype=bool)
         s = df[self.col_name]
@@ -360,7 +396,41 @@ class JMPLocalDataFilterPanel(QFrame):
         root.addWidget(self._body_widget, 1)
 
         self._populate_column_list()
-        self._model.dataChanged.connect(self._populate_column_list)
+        self._model.dataChanged.connect(self._on_model_data_changed)
+
+    def _on_model_data_changed(self) -> None:
+        self._populate_column_list()
+        rebuilt = False
+        for i in range(len(self._cards) - 1, -1, -1):
+            card = self._cards[i]
+            if card.col_name not in self._model.df.columns:
+                self._cards.pop(i)
+                self._cards_layout.removeWidget(card)
+                card.deleteLater()
+                rebuilt = True
+            else:
+                new_type = self._model.column_types.get(card.col_name, "Character")
+                if new_type != card.col_type:
+                    join_op = card.join_op
+                    self._cards.pop(i)
+                    self._cards_layout.removeWidget(card)
+                    card.deleteLater()
+                    new_card = _FilterCard(
+                        col_name=card.col_name,
+                        col_type=new_type,
+                        series=self._model.df[card.col_name],
+                        join_op=join_op,
+                        show_join=i > 0,
+                        parent=self._cards_container,
+                    )
+                    new_card.changed.connect(self.filterChanged.emit)
+                    new_card.removed.connect(self._remove_card)
+                    self._cards.insert(i, new_card)
+                    self._cards_layout.insertWidget(i, new_card)
+                    rebuilt = True
+        if rebuilt:
+            self._refresh_card_joins()
+            self.filterChanged.emit()
 
     def _toggle_panel_body(self) -> None:
         self._body_collapsed = not self._body_collapsed

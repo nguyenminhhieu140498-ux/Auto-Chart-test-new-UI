@@ -11,7 +11,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 import pandas as pd
 from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QDrag, QFont, QPainter, QPixmap
+from PySide6.QtGui import QAction, QColor, QDrag, QFont, QFontDatabase, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
 
 from i18n import DEFAULT_LANGUAGE
 from jmp_icons import make_column_icon
-from jmp_models import JMPDataTableModel
+from jmp_models import JMPDataTableModel, _extract_spec_bounds
 
 JMP_COLUMN_MIME = "application/x-jmp-column"
 JMP_STAT_MIME = "application/x-jmp-stat"
@@ -60,6 +60,11 @@ TABULATE_STATISTICS: tuple[str, ...] = (
     "Std Err",
     "CV",
     "Median",
+    "Q1",
+    "Q3",
+    "IQR",
+    "Cp",
+    "Cpk",
     "Column %",
     "Row %",
     "All",
@@ -77,6 +82,11 @@ _NUMERIC_STATS = frozenset({
     "Std Err",
     "CV",
     "Median",
+    "Q1",
+    "Q3",
+    "IQR",
+    "Cp",
+    "Cpk",
 })
 
 
@@ -327,6 +337,7 @@ class JMPTabulateWindow(QMainWindow):
         self.setWindowTitle(f"{model.name} - Tabulate")
         self.resize(1100, 720)
 
+        self._ensure_render_font()
         self._build_ui()
         self._populate_columns()
 
@@ -667,6 +678,15 @@ class JMPTabulateWindow(QMainWindow):
             n_disp = len(sub_df)
 
         if stat in ("N", "All"):
+            if (
+                stat == "N"
+                and not (freq_col and freq_col in sub_df.columns)
+                and num_col
+                and num_col in sub_df.columns
+                and num_col in self._model.numeric_columns()
+            ):
+                num_s = pd.to_numeric(sub_df[num_col], errors="coerce")
+                return int(np.isfinite(num_s.to_numpy(dtype=float, na_value=np.nan)).sum())
             return n_disp
         if stat == "% of Total":
             return (n / total_n * 100.0) if total_n > 0 else 0.0
@@ -687,11 +707,11 @@ class JMPTabulateWindow(QMainWindow):
             return int(raw_series.nunique(dropna=True))
 
         num_series = pd.to_numeric(raw_series, errors="coerce")
+        finite_mask = np.isfinite(num_series.to_numpy(dtype=float, na_value=np.nan))
         if stat == "N Missing":
-            return int(num_series.isna().sum())
+            return int((~finite_mask).sum())
 
-        valid_mask = num_series.notna()
-        vals = num_series[valid_mask]
+        vals = num_series[finite_mask]
         if vals.empty:
             return np.nan
 
@@ -708,11 +728,11 @@ class JMPTabulateWindow(QMainWindow):
         if stat == "Mean":
             return float(vals.mean())
         if stat == "Std Dev":
-            return float(vals.std(ddof=1)) if len(vals) > 1 else 0.0
+            return float(vals.std(ddof=1)) if len(vals) > 1 else np.nan
         if stat == "Variance":
-            return float(vals.var(ddof=1)) if len(vals) > 1 else 0.0
+            return float(vals.var(ddof=1)) if len(vals) > 1 else np.nan
         if stat == "Std Err":
-            return float(vals.std(ddof=1) / np.sqrt(len(vals))) if len(vals) > 1 else 0.0
+            return float(vals.std(ddof=1) / np.sqrt(len(vals))) if len(vals) > 1 else np.nan
         if stat == "CV":
             mean_val = float(vals.mean())
             return float(vals.std(ddof=1) / mean_val * 100.0) if len(vals) > 1 and mean_val != 0 else np.nan
@@ -726,6 +746,30 @@ class JMPTabulateWindow(QMainWindow):
             return float(vals.sum())
         if stat == "Median":
             return float(vals.median())
+        if stat == "Q1":
+            return float(vals.quantile(0.25))
+        if stat == "Q3":
+            return float(vals.quantile(0.75))
+        if stat == "IQR":
+            return float(vals.quantile(0.75) - vals.quantile(0.25))
+        if stat in ("Cp", "Cpk"):
+            if len(vals) <= 1:
+                return np.nan
+            std_val = float(vals.std(ddof=1))
+            if not np.isfinite(std_val) or std_val <= 1e-15:
+                return np.nan
+            lsl, _tgt, usl = _extract_spec_bounds(self._model.specs_by_col.get(num_col))
+            if stat == "Cp":
+                if lsl is not None and usl is not None:
+                    return float((usl - lsl) / (6.0 * std_val))
+                return np.nan
+            mean_val = float(vals.mean())
+            cands: list[float] = []
+            if usl is not None:
+                cands.append((usl - mean_val) / (3.0 * std_val))
+            if lsl is not None:
+                cands.append((mean_val - lsl) / (3.0 * std_val))
+            return float(min(cands)) if cands else np.nan
         return np.nan
 
     def _recompute_table(self) -> None:
@@ -840,13 +884,14 @@ class JMPTabulateWindow(QMainWindow):
                     )
                 )
 
+        has_all = add_agg and len(col_leaves) > 0 and len(row_group_cols) > 0
         self._render_pivot_table(
             row_group_cols=row_group_cols,
             row_keys_list=row_keys_list,
             col_leaves=col_leaves,
             data_matrix=data_matrix,
             all_row_vals=all_row_vals,
-            has_all_row=add_agg and len(col_leaves) > 0,
+            has_all_row=has_all,
         )
 
     @staticmethod
@@ -1172,12 +1217,37 @@ class JMPTabulateWindow(QMainWindow):
         """Alias for get_table_dataframe() for report-export callers."""
         return self.get_table_dataframe()
 
+    def _ensure_render_font(self) -> None:
+        """Ensure a real TrueType font is loaded even in headless QT_QPA_PLATFORM=offscreen."""
+        if QFontDatabase.families():
+            return
+        try:
+            import matplotlib
+            ttf_dir = Path(matplotlib.get_data_path()) / "fonts" / "ttf"
+            loaded_family = ""
+            for ttf_name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf"):
+                ttf_path = ttf_dir / ttf_name
+                if ttf_path.exists():
+                    fid = QFontDatabase.addApplicationFont(str(ttf_path))
+                    if fid >= 0 and not loaded_family:
+                        fams = QFontDatabase.applicationFontFamilies(fid)
+                        if fams:
+                            loaded_family = fams[0]
+            if loaded_family:
+                app = QApplication.instance()
+                if app is not None:
+                    app.setFont(QFont(loaded_family, 9))
+                self.result_table.setFont(QFont(loaded_family, 9))
+        except Exception:
+            pass
+
     def render_table_pixmap(self, dpr: float = 2.0) -> QPixmap:
         """Render the full result_table (unclipped by scrollbars) onto a high-DPI QPixmap."""
         rows = self.result_table.rowCount()
         cols = self.result_table.columnCount()
         if rows == 0 or cols == 0 or self._result_stack.currentIndex() == 0:
             return QPixmap()
+        self._ensure_render_font()
 
         frame_w = self.result_table.frameWidth()
         total_w = sum(self.result_table.columnWidth(c) for c in range(cols)) + 2 * frame_w

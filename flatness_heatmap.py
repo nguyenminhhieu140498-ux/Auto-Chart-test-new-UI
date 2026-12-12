@@ -7,13 +7,15 @@ from pathlib import Path
 import re
 
 from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.collections import LineCollection
 from matplotlib.colors import Colormap, LinearSegmentedColormap
 from matplotlib import colormaps
 from matplotlib.figure import Figure
-from matplotlib.ticker import MultipleLocator
+from matplotlib.ticker import FormatStrFormatter, MultipleLocator
 import numpy as np
 import pandas as pd
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -61,7 +63,7 @@ _LOC_XYZ_RE = re.compile(
 )
 _PROMPT_RE = re.compile(r"Prompt\s*\d*\s*:\s*Input\s*[\t,;]\s*([^\t\r\n,;]+)", re.IGNORECASE)
 _JRP_COL_RE = re.compile(
-    r'New\s+Column\s*\(\s*"([^"]+)"\s*,.*?Set\s+Values\s*\(\s*\[(.*?)\]\s*\)',
+    r'New\s+Column\s*\(\s*"([^"]+)"\s*,(?:(?!New\s+Column\s*\().)*?Set\s+Values\s*\(\s*\[(.*?)\]\s*\)',
     re.DOTALL | re.IGNORECASE,
 )
 
@@ -133,11 +135,13 @@ def _build_3d_scan_surface(
         if len(px) > 600:
             step = max(1, len(px) // 500)
             px, py, pz = px[::step], py[::step], pz[::step]
+        span_dom = max(1e-3, x1 - x0)
+        smooth_r2 = max(64.0, (0.04 * span_dom) ** 2)
         dx = gx[..., None] - px[None, None, :]
         dy = gy[..., None] - py[None, None, :]
         d2 = dx * dx + dy * dy
         min_dist = np.sqrt(np.min(d2, axis=2))
-        w = 1.0 / (d2 + 16.0) ** 1.5
+        w = 1.0 / (d2 + smooth_r2) ** 1.5
         gz = np.sum(w * pz[None, None, :], axis=2) / np.sum(w, axis=2)
     else:
         # Smoothly interpolate from coarse grid finite centers
@@ -297,7 +301,17 @@ def _parse_jrp_text(text: str, source_name: str) -> dict[str, tuple[np.ndarray, 
         vals_str = m.group(2).strip()
         if not vals_str:
             continue
-        nums = [float(tok) for tok in re.split(r"[\s,]+", vals_str) if tok]
+        nums: list[float] = []
+        for tok in re.split(r"[\s,]+", vals_str):
+            if not tok:
+                continue
+            if tok == ".":
+                nums.append(np.nan)
+            else:
+                try:
+                    nums.append(float(tok))
+                except ValueError:
+                    continue
         if nums:
             cols[col_name] = np.asarray(nums, dtype=float)
 
@@ -687,6 +701,8 @@ def render_flatness_heatmap(
     cmap: str = JMP_CMAP_NAME,
     show_contours: bool = False,
     show_values: bool = False,
+    show_points: bool = False,
+    spec_limit: float | None = None,
     view_3d: bool = False,
     x_labels: list[str] | None = None,
     y_labels: list[str] | None = None,
@@ -717,6 +733,16 @@ def render_flatness_heatmap(
     if vmax <= vmin:
         vmax = vmin + 1e-6
 
+    spec_val = float(spec_limit) if (spec_limit is not None and float(spec_limit) > 0.0) else None
+    spec_suffix = ""
+    if spec_val is not None:
+        verdict = "PASS" if flatness <= spec_val else "FAIL"
+        spec_suffix = f"   |   Spec \u2264 {spec_val:.3g}: {verdict}"
+    kpi_text = (
+        f"Flatness (Max-Min): {flatness:.4g}   |   Min: {d_min:.4g}   |   "
+        f"Max: {d_max:.4g}   |   Mean: {d_mean:.4g}   |   SD: {d_sd:.4g}   |   N: {finite.size}{spec_suffix}"
+    )
+
     cm = _get_colormap(cmap).with_extremes(bad=(0.0, 0.0, 0.0, 0.0))
 
     fig = figure if figure is not None else Figure(figsize=(12.0, 7.2), dpi=160)
@@ -727,6 +753,8 @@ def render_flatness_heatmap(
 
     ny, nx = arr.shape
     binned_mode = x_edges is not None and y_edges is not None and len(x_edges) == nx + 1 and len(y_edges) == ny + 1
+    cbar_ticks = np.linspace(vmin, vmax, 5)
+    cbar_fmt = "%.2f" if (vmax - vmin) >= 0.2 else "%.3f"
 
     if view_3d:
         scan_cmap_name = SCAN_CMAP_NAME if cmap == JMP_CMAP_NAME else cmap
@@ -734,6 +762,8 @@ def render_flatness_heatmap(
         fig.patch.set_facecolor("#070b14")
         ax = fig.add_subplot(111, projection="3d")
         ax.set_facecolor("#070b14")
+        if hasattr(ax, "computed_zorder"):
+            ax.computed_zorder = False
         gx, gy, z_plot = _build_3d_scan_surface(point_cloud, arr, x_edges, y_edges, case_type)
         surf = ax.plot_surface(
             gx, gy, z_plot,
@@ -743,43 +773,58 @@ def render_flatness_heatmap(
             rstride=1,
             cstride=1,
             linewidth=0,
-            antialiased=True,
+            edgecolor="none",
+            antialiased=False,
             shade=False,
+            zorder=1,
         )
-        # Bottom Case: add subtle 4 corner rubber-foot rings at top-level Z
+        span_x = max(1e-3, float(gx.max() - gx.min()))
+        span_y = max(1e-3, float(gy.max() - gy.min()))
+        z_span = max(0.2, vmax - vmin)
+        # Bottom Case: 4 subtle corner rubber-foot pads rendered cleanly above surface
         if case_type == "Bottom Case":
             x0, x1 = float(gx.min()), float(gx.max())
             y0, y1 = float(gy.min()), float(gy.max())
-            foot_x = [x0 + 0.08 * (x1 - x0), x1 - 0.08 * (x1 - x0), x0 + 0.08 * (x1 - x0), x1 - 0.08 * (x1 - x0)]
-            foot_y = [y0 + 0.12 * (y1 - y0), y0 + 0.12 * (y1 - y0), y1 - 0.12 * (y1 - y0), y1 - 0.12 * (y1 - y0)]
-            foot_z = [vmax + 0.01 * max(1e-3, vmax - vmin)] * 4
-            ax.scatter(foot_x, foot_y, foot_z, s=160, facecolors="#e2e8f0", edgecolors="#64748b", linewidths=1.5, depthshade=False, zorder=10)
+            foot_x = [x0 + 0.08 * span_x, x1 - 0.08 * span_x, x0 + 0.08 * span_x, x1 - 0.08 * span_x]
+            foot_y = [y0 + 0.12 * span_y, y0 + 0.12 * span_y, y1 - 0.12 * span_y, y1 - 0.12 * span_y]
+            foot_z = [vmax + 0.12 * z_span] * 4
+            ax.scatter(
+                foot_x, foot_y, foot_z,
+                s=190, facecolors="#e2e8f0", edgecolors="#64748b",
+                linewidths=1.6, depthshade=False, zorder=10,
+            )
 
-        ax.set_zlim(vmin - 0.05 * max(1e-3, vmax - vmin), vmax + 0.05 * max(1e-3, vmax - vmin))
-        ax.set_box_aspect((float(gx.max() - gx.min()), float(gy.max() - gy.min()), max(30.0, 0.22 * float(gx.max() - gx.min()))))
-        ax.view_init(elev=68, azim=-90)
+        ax.set_zlim(vmin - 0.05 * z_span, vmax + 0.18 * z_span)
+        ax.set_box_aspect((span_x, span_y, max(12.0, 0.08 * span_x)))
+        ax.view_init(elev=78, azim=-90)
         ax.set_axis_off()
-        ax.text2D(
-            0.50, 0.50,
-            f"Flatness: {flatness:.3f} mm",
-            transform=ax.transAxes,
-            ha="center", va="center",
-            fontsize=10.5, fontweight="bold", color="#0f172a",
-            bbox=dict(boxstyle="round,pad=0.35", facecolor="#fffbeb", edgecolor="#f59e0b", linewidth=1.4, alpha=0.94),
-        )
-        cbar = fig.colorbar(surf, ax=ax, shrink=0.72, pad=0.04)
-        cbar.ax.tick_params(colors="#e2e8f0")
-        cbar.set_label("Z Height (mm)", color="#e2e8f0")
+        cbar = fig.colorbar(surf, ax=ax, shrink=0.68, aspect=18, pad=0.02, ticks=cbar_ticks, format=cbar_fmt)
+        cbar.ax.tick_params(colors="#e2e8f0", labelsize=9)
+        cbar.ax.set_title("Z (mm)", color="#e2e8f0", fontsize=9.5, fontweight="bold", loc="left", pad=8)
         unit_prefix = f"{unit_label} — " if unit_label else ""
-        kpi_text = f"Flatness (Max-Min): {flatness:.4g}   |   Min: {d_min:.4g}   |   Max: {d_max:.4g}   |   Mean: {d_mean:.4g}   |   SD: {d_sd:.4g}"
-        ax.set_title(f"{unit_prefix}{case_type} 3D Scan Flatness\n{kpi_text}", fontsize=11.5, fontweight="bold", color="#f8fafc", pad=10)
+        ax.set_title(f"{unit_prefix}{case_type} 3D Scan Flatness\n{kpi_text}", fontsize=11.0, fontweight="bold", color="#f8fafc", pad=10)
         fig.tight_layout()
+        # Place Flatness badge at figure level over plot center so 3D surface never occludes it
+        pos = ax.get_position()
+        badge_edge = "#16a34a" if (spec_val is not None and flatness <= spec_val) else ("#dc2626" if spec_val is not None else "#f59e0b")
+        badge_txt = f"Flatness: {flatness:.3f} mm" + (f" ({'PASS' if flatness <= spec_val else 'FAIL'})" if spec_val is not None else "")
+        fig.text(
+            0.5 * (pos.x0 + pos.x1),
+            0.5 * (pos.y0 + pos.y1),
+            badge_txt,
+            ha="center",
+            va="center",
+            fontsize=10.5,
+            fontweight="bold",
+            color="#0f172a",
+            zorder=50,
+            bbox=dict(boxstyle="round,pad=0.38", facecolor="#fffbeb", edgecolor=badge_edge, linewidth=1.6, alpha=0.95),
+        )
         return fig
     elif binned_mode:
         ax = fig.add_subplot(111)
         ax.set_facecolor(tc["ax_bg"])
         masked_arr = np.ma.masked_invalid(arr)
-        cell_edge = "#e2e8f0" if theme == "light" else "#334155"
         mesh = ax.pcolormesh(
             x_edges,
             y_edges,
@@ -787,19 +832,44 @@ def render_flatness_heatmap(
             cmap=cm,
             vmin=vmin,
             vmax=vmax,
-            edgecolors=cell_edge,
-            linewidth=0.6,
+            edgecolors="none",
             shading="flat",
         )
+        # Draw subtle cell dividers ONLY around populated cells so empty cutouts remain clean
+        cell_edge = "#e2e8f0" if theme == "light" else "#334155"
+        segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
+        for r in range(ny):
+            for c in range(nx):
+                if np.isfinite(arr[r, c]):
+                    x_l, x_r = float(x_edges[c]), float(x_edges[c + 1])
+                    y_b, y_t = float(y_edges[r]), float(y_edges[r + 1])
+                    segs.extend([
+                        ((x_l, y_b), (x_r, y_b)),
+                        ((x_r, y_b), (x_r, y_t)),
+                        ((x_r, y_t), (x_l, y_t)),
+                        ((x_l, y_t), (x_l, y_b)),
+                    ])
+        if segs:
+            ax.add_collection(LineCollection(segs, colors=cell_edge, linewidths=0.55, alpha=0.85, zorder=2))
+
         xc = 0.5 * (x_edges[:-1] + x_edges[1:])
         yc = 0.5 * (y_edges[:-1] + y_edges[1:])
         if show_contours and ny >= 2 and nx >= 2:
             try:
-                z_clean = np.where(np.isfinite(arr), arr, np.nanmean(finite))
-                cs = ax.contour(xc, yc, z_clean, levels=8, colors="#0f172a" if theme == "light" else "#f8fafc", linewidths=0.7, alpha=0.55)
+                cs = ax.contour(xc, yc, masked_arr, levels=8, colors="#0f172a" if theme == "light" else "#f8fafc", linewidths=0.75, alpha=0.6, zorder=3)
                 ax.clabel(cs, inline=True, fontsize=7, fmt="%.3g")
             except Exception:
                 pass
+        if show_points and point_cloud is not None and len(point_cloud[0]) > 0:
+            px, py, pz = point_cloud
+            v_pt = np.isfinite(px) & np.isfinite(py) & np.isfinite(pz)
+            if np.any(v_pt):
+                ax.scatter(
+                    px[v_pt], py[v_pt],
+                    s=12, facecolors="#0f172a" if theme == "light" else "#f8fafc",
+                    edgecolors="#ffffff" if theme == "light" else "#0f172a",
+                    linewidths=0.5, alpha=0.78, zorder=4,
+                )
         if show_values and ny * nx <= 260:
             for r in range(ny):
                 for c in range(nx):
@@ -808,7 +878,8 @@ def render_flatness_heatmap(
                         ax.text(
                             xc[c], yc[r], f"{val:.3g}",
                             ha="center", va="center", fontsize=6.5, color="#0f172a",
-                            bbox=dict(boxstyle="round,pad=0.1", facecolor="#ffffff", edgecolor="none", alpha=0.6),
+                            zorder=5,
+                            bbox=dict(boxstyle="round,pad=0.1", facecolor="#ffffff", edgecolor="none", alpha=0.68),
                         )
 
         ax.set_xlim(float(x_edges[0]), float(x_edges[-1]))
@@ -822,12 +893,18 @@ def render_flatness_heatmap(
             ax.yaxis.set_major_locator(MultipleLocator(50))
             ax.yaxis.set_minor_locator(MultipleLocator(25))
 
-        ax.set_xlabel("X", fontsize=9.5, color=tc["muted"])
-        ax.set_ylabel("Y", fontsize=9.5, color=tc["muted"])
-        ax.tick_params(colors=tc["muted"])
+        ax.set_xlabel("X", fontsize=9.5, color=tc["text"])
+        ax.set_ylabel("Y", fontsize=9.5, color=tc["text"])
+        ax.tick_params(colors=tc["muted"], labelsize=8.5)
+        border_col = "#94a3b8" if theme == "light" else "#475569"
         for spine in ax.spines.values():
-            spine.set_color(tc["grid"])
-        cbar = fig.colorbar(mesh, ax=ax, fraction=0.035, pad=0.03)
+            spine.set_visible(True)
+            spine.set_color(border_col)
+            spine.set_linewidth(0.95)
+        cbar = fig.colorbar(
+            mesh, ax=ax, shrink=0.52, aspect=13, anchor=(0.0, 0.92),
+            fraction=0.032, pad=0.025, ticks=cbar_ticks, format=cbar_fmt,
+        )
     else:
         ax = fig.add_subplot(111)
         ax.set_facecolor(tc["ax_bg"])
@@ -835,8 +912,7 @@ def render_flatness_heatmap(
         im = ax.imshow(masked_arr, cmap=cm, vmin=vmin, vmax=vmax, aspect="auto", origin="upper", interpolation="bilinear")
         if show_contours and ny >= 2 and nx >= 2:
             try:
-                z_clean = np.where(np.isfinite(arr), arr, np.nanmean(finite))
-                cs = ax.contour(z_clean, levels=8, colors="#0f172a" if theme == "light" else "#f8fafc", linewidths=0.7, alpha=0.55)
+                cs = ax.contour(masked_arr, levels=8, colors="#0f172a" if theme == "light" else "#f8fafc", linewidths=0.75, alpha=0.6)
                 ax.clabel(cs, inline=True, fontsize=7, fmt="%.3g")
             except Exception:
                 pass
@@ -846,8 +922,11 @@ def render_flatness_heatmap(
                     val = arr[r, c]
                     if np.isfinite(val):
                         ax.text(c, r, f"{val:.3g}", ha="center", va="center", fontsize=6.5, color="#0f172a",
-                                bbox=dict(boxstyle="round,pad=0.1", facecolor="#ffffff", edgecolor="none", alpha=0.55))
-        cbar = fig.colorbar(im, ax=ax, fraction=0.035, pad=0.03)
+                                bbox=dict(boxstyle="round,pad=0.1", facecolor="#ffffff", edgecolor="none", alpha=0.62))
+        cbar = fig.colorbar(
+            im, ax=ax, shrink=0.52, aspect=13, anchor=(0.0, 0.92),
+            fraction=0.032, pad=0.025, ticks=cbar_ticks, format=cbar_fmt,
+        )
         if x_labels and len(x_labels) == nx:
             step_x = max(1, int(np.ceil(nx / 16)))
             xticks = list(range(0, nx, step_x))
@@ -856,18 +935,48 @@ def render_flatness_heatmap(
             step_y = max(1, int(np.ceil(ny / 14)))
             yticks = list(range(0, ny, step_y))
             ax.set_yticks(yticks, [y_labels[i] for i in yticks], fontsize=8, color=tc["muted"])
-        ax.set_xlabel("X Position", fontsize=9.5, color=tc["muted"])
-        ax.set_ylabel("Y Position", fontsize=9.5, color=tc["muted"])
-        ax.tick_params(colors=tc["muted"])
+        ax.set_xlabel("X Position", fontsize=9.5, color=tc["text"])
+        ax.set_ylabel("Y Position", fontsize=9.5, color=tc["text"])
+        ax.tick_params(colors=tc["muted"], labelsize=8.5)
+        border_col = "#94a3b8" if theme == "light" else "#475569"
+        for spine in ax.spines.values():
+            spine.set_visible(True)
+            spine.set_color(border_col)
+            spine.set_linewidth(0.95)
 
-    cbar.ax.tick_params(colors=tc["muted"])
-    cbar.set_label("Z Height / Flatness", color=tc["muted"])
+    cbar.ax.tick_params(colors=tc["text"], labelsize=8.5)
+    cbar.outline.set_edgecolor("#94a3b8" if theme == "light" else "#475569")
+    cbar.outline.set_linewidth(0.75)
+    cbar.ax.set_title("Z (mm)", color=tc["text"], fontsize=9.0, fontweight="bold", loc="left", pad=6)
 
     unit_prefix = f"{unit_label} — " if unit_label else ""
-    kpi_text = f"Flatness (Max-Min): {flatness:.4g}   |   Min: {d_min:.4g}   |   Max: {d_max:.4g}   |   Mean: {d_mean:.4g}   |   SD: {d_sd:.4g}"
-    ax.set_title(f"{unit_prefix}{case_type} Flatness Heatmap\n{kpi_text}", fontsize=11.5, fontweight="bold", color=tc["text"], pad=12)
+    ax.set_title(f"{unit_prefix}{case_type} Flatness Heatmap\n{kpi_text}", fontsize=11.0, fontweight="bold", color=tc["text"], pad=12)
     fig.tight_layout()
     return fig
+
+
+def _ensure_offscreen_fonts() -> None:
+    """Register Matplotlib TrueType DejaVu Sans fonts when headless Qt has an empty font DB."""
+    if QFontDatabase.families():
+        return
+    try:
+        import matplotlib
+        ttf_dir = Path(matplotlib.get_data_path()) / "fonts" / "ttf"
+        loaded_family = ""
+        for ttf_name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf"):
+            ttf_path = ttf_dir / ttf_name
+            if ttf_path.is_file():
+                fid = QFontDatabase.addApplicationFont(str(ttf_path))
+                if fid >= 0 and not loaded_family:
+                    fams = QFontDatabase.applicationFontFamilies(fid)
+                    if fams:
+                        loaded_family = fams[0]
+        if loaded_family:
+            app = QApplication.instance()
+            if app is not None:
+                app.setFont(QFont(loaded_family, 9))
+    except Exception:
+        pass
 
 
 class FlatnessHeatmapWindow(QMainWindow):
@@ -875,6 +984,7 @@ class FlatnessHeatmapWindow(QMainWindow):
 
     def __init__(self, lang: str = DEFAULT_LANGUAGE, parent: QWidget | None = None):
         super().__init__(parent)
+        _ensure_offscreen_fonts()
         self._lang = lang
         self._dataset: FlatnessDataset | None = None
         self._figure: Figure | None = None
@@ -925,7 +1035,7 @@ class FlatnessHeatmapWindow(QMainWindow):
         left_lay.setContentsMargins(12, 12, 12, 12)
         left_lay.setSpacing(10)
 
-        g_in = QGroupBox(self._t("hm_step1"))
+        g_in = QGroupBox(self._t("hm_step1").replace("&", "&&"))
         in_lay = QVBoxLayout(g_in)
         self.btn_load = QPushButton(self._t("hm_load_raw"))
         self.btn_load.setObjectName("primaryBtn")
@@ -960,7 +1070,7 @@ class FlatnessHeatmapWindow(QMainWindow):
         self.y_bins_spin.valueChanged.connect(self._on_bins_changed)
         row_bins.addWidget(self.y_bins_spin)
 
-        self.btn_build = QPushButton(self._t("btn_build"))
+        self.btn_build = QPushButton(self._t("build_chart"))
         self.btn_build.setObjectName("accentBtn")
         self.btn_build.clicked.connect(self.build_chart)
 
@@ -973,7 +1083,7 @@ class FlatnessHeatmapWindow(QMainWindow):
         left_lay.addWidget(g_in)
 
         # Z-height interactive controls
-        g_z = QGroupBox(self._t("hm_z_controls"))
+        g_z = QGroupBox(self._t("hm_z_controls").replace("&", "&&"))
         z_lay = QVBoxLayout(g_z)
 
         zmin_row = QHBoxLayout()
@@ -1019,20 +1129,35 @@ class FlatnessHeatmapWindow(QMainWindow):
         cmap_row.addWidget(self.cmap_combo, 1)
         z_lay.addLayout(cmap_row)
 
+        spec_row = QHBoxLayout()
+        spec_row.addWidget(QLabel("Flatness Spec (mm):"))
+        self.spec_spin = QDoubleSpinBox()
+        self.spec_spin.setRange(0.0, 100.0)
+        self.spec_spin.setDecimals(3)
+        self.spec_spin.setSingleStep(0.05)
+        self.spec_spin.setSpecialValueText("Off")
+        self.spec_spin.setValue(0.0)
+        self.spec_spin.valueChanged.connect(lambda *_: self._rerender())
+        spec_row.addWidget(self.spec_spin, 1)
+        z_lay.addLayout(spec_row)
+
         self.chk_contour = QCheckBox(self._t("hm_contours"))
         self.chk_contour.setChecked(False)
         self.chk_contour.stateChanged.connect(lambda *_: self._rerender())
         self.chk_values = QCheckBox(self._t("hm_values"))
         self.chk_values.stateChanged.connect(lambda *_: self._rerender())
+        self.chk_points = QCheckBox("Show Probe Points")
+        self.chk_points.stateChanged.connect(lambda *_: self._rerender())
         self.chk_3d = QCheckBox(self._t("hm_3d"))
         self.chk_3d.stateChanged.connect(lambda *_: self._rerender())
         z_lay.addWidget(self.chk_contour)
         z_lay.addWidget(self.chk_values)
+        z_lay.addWidget(self.chk_points)
         z_lay.addWidget(self.chk_3d)
         left_lay.addWidget(g_z)
 
         # Export
-        g_exp = QGroupBox(self._t("sec_export"))
+        g_exp = QGroupBox("3. Export")
         exp_lay = QHBoxLayout(g_exp)
         self.btn_png = QPushButton("PNG")
         self.btn_pdf = QPushButton("PDF")
@@ -1145,7 +1270,11 @@ class FlatnessHeatmapWindow(QMainWindow):
         self._on_bins_changed()
 
     def _on_bins_changed(self) -> None:
-        if self._dataset is None or not self._dataset.point_clouds:
+        if self._dataset is None:
+            return
+        if not self._dataset.point_clouds:
+            if self._figure is not None:
+                self._rerender()
             return
         cur_slice = self.slice_combo.currentText()
         self._dataset = rebin_flatness_dataset(
@@ -1192,11 +1321,25 @@ class FlatnessHeatmapWindow(QMainWindow):
         if render and self._figure is not None:
             self._rerender()
 
+    def _sync_z_sliders(self) -> None:
+        span = max(1e-4, self._data_zmax - self._data_zmin)
+        lo = self._data_zmin - span * 0.5
+        hi = self._data_zmax + span * 0.5
+        denom = max(1e-9, hi - lo)
+        pos_min = int(round(np.clip((self.zmin_spin.value() - lo) / denom, 0.0, 1.0) * 1000))
+        pos_max = int(round(np.clip((self.zmax_spin.value() - lo) / denom, 0.0, 1.0) * 1000))
+        self.zmin_slider.blockSignals(True)
+        self.zmax_slider.blockSignals(True)
+        self.zmin_slider.setValue(pos_min)
+        self.zmax_slider.setValue(pos_max)
+        self.zmin_slider.blockSignals(False)
+        self.zmax_slider.blockSignals(False)
+
     def _on_zmin_slider(self, val: int) -> None:
         span = max(1e-4, self._data_zmax - self._data_zmin)
         lo = self._data_zmin - span * 0.5
         hi = self._data_zmax + span * 0.5
-        z_val = lo + (val / 1000.0) * (hi - lo)
+        z_val = min(lo + (val / 1000.0) * (hi - lo), float(self.zmax_spin.value()) - 1e-4)
         self.zmin_spin.blockSignals(True)
         self.zmin_spin.setValue(z_val)
         self.zmin_spin.blockSignals(False)
@@ -1206,13 +1349,14 @@ class FlatnessHeatmapWindow(QMainWindow):
         span = max(1e-4, self._data_zmax - self._data_zmin)
         lo = self._data_zmin - span * 0.5
         hi = self._data_zmax + span * 0.5
-        z_val = lo + (val / 1000.0) * (hi - lo)
+        z_val = max(lo + (val / 1000.0) * (hi - lo), float(self.zmin_spin.value()) + 1e-4)
         self.zmax_spin.blockSignals(True)
         self.zmax_spin.setValue(z_val)
         self.zmax_spin.blockSignals(False)
         self._rerender()
 
     def _on_z_changed(self) -> None:
+        self._sync_z_sliders()
         self._rerender()
 
     def build_chart(self) -> None:
@@ -1243,6 +1387,8 @@ class FlatnessHeatmapWindow(QMainWindow):
                 cmap=self.cmap_combo.currentText(),
                 show_contours=self.chk_contour.isChecked(),
                 show_values=self.chk_values.isChecked(),
+                show_points=self.chk_points.isChecked(),
+                spec_limit=float(self.spec_spin.value()) if self.spec_spin.value() > 0.0 else None,
                 view_3d=self.chk_3d.isChecked(),
                 x_labels=self._dataset.x_labels,
                 y_labels=self._dataset.y_labels,

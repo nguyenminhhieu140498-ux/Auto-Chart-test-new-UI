@@ -1,10 +1,11 @@
 """Shared cross-platform Qt theme, light palette protection, and dialogs."""
 from __future__ import annotations
 
+from pathlib import Path
 import sys
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -75,45 +76,86 @@ QFrame#chartCard, QFrame#tableCard, QFrame#jmpControlsCard {{
     border: 1px solid #334155;
     border-radius: 8px;
 }}
+QFrame#chartToolbar {{
+    background-color: #162032;
+    border-bottom: 1px solid #334155;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+}}
+QFrame#chartToolbar QPushButton {{
+    padding: 4px 7px;
+}}
 QLabel {{
     color: #e2e8f0;
     background-color: transparent;
 }}
-QLabel#appTitle {{
-    font-size: 14pt;
+QLabel#appTitle, QLabel#appTitleLabel {{
+    font-size: 11.5pt;
     font-weight: 700;
     color: #f8fafc;
 }}
-QLabel#sectionTitle {{
-    font-size: 9pt;
+QLabel#versionBadge {{
+    background-color: #0c4a6e;
+    color: #7dd3fc;
+    border: 1px solid #0369a1;
+    border-radius: 8px;
+    padding: 2px 8px;
+    font-size: 8.5pt;
+    font-weight: 700;
+}}
+QLabel#fileBadge {{
+    background-color: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 5px;
+    padding: 3px 8px;
+    color: #cbd5e1;
+    font-size: 8.5pt;
+}}
+QLabel#zoomBadge {{
+    background-color: #0f172a;
+    border: 1px solid #334155;
+    color: #e2e8f0;
+    border-radius: 5px;
+    padding: 3px 8px;
+    font-size: 8.5pt;
+    font-weight: 600;
+}}
+QLabel#pageLabel {{
+    font-weight: 700;
+    color: #f1f5f9;
+    padding: 0 5px;
+}}
+QLabel#sectionTitle, QLabel#sectionHeader {{
+    font-size: 9.5pt;
     font-weight: 700;
     color: #38bdf8;
 }}
-QLabel#mutedLabel {{
+QLabel#mutedLabel, QLabel#subtleHint {{
     font-size: 8.5pt;
     color: #94a3b8;
 }}
 QGroupBox {{
     background-color: #1e293b;
     border: 1px solid #334155;
-    border-radius: 6px;
-    margin-top: 10px;
-    padding: 8px 6px 6px 6px;
+    border-radius: 8px;
+    margin-top: 13px;
+    padding: 13px 10px 10px 10px;
     font-weight: 700;
     color: #e2e8f0;
 }}
 QGroupBox::title {{
     subcontrol-origin: margin;
-    left: 8px;
-    padding: 0 4px;
+    left: 10px;
+    padding: 0 6px;
     color: #38bdf8;
+    background-color: #1e293b;
 }}
 QPushButton, QToolButton {{
     background-color: #334155;
     color: #f1f5f9;
     border: 1px solid #475569;
-    border-radius: 5px;
-    padding: 4px 10px;
+    border-radius: 6px;
+    padding: 5px 10px;
     font-weight: 600;
 }}
 QPushButton:hover, QToolButton:hover {{
@@ -123,13 +165,33 @@ QPushButton:hover, QToolButton:hover {{
 QPushButton:pressed {{
     background-color: #1e293b;
 }}
-QPushButton#primaryBtn {{
+QPushButton:focus {{
+    border: 1.5px solid #38bdf8;
+}}
+QPushButton:checked {{
+    background-color: #0c4a6e;
+    border-color: #38bdf8;
+    color: #e0f2fe;
+}}
+QPushButton:disabled {{
+    background-color: #1e293b;
+    color: #64748b;
+    border-color: #334155;
+}}
+QPushButton#primaryBtn, QPushButton#primaryButton, QPushButton#accentPrimary {{
     background-color: #0284c7;
     color: #ffffff;
     border: 1px solid #0369a1;
+    padding: 6px 12px;
+    font-weight: 700;
 }}
-QPushButton#primaryBtn:hover {{
+QPushButton#primaryBtn:hover, QPushButton#primaryButton:hover, QPushButton#accentPrimary:hover {{
     background-color: #0369a1;
+}}
+QPushButton#primaryBtn:disabled, QPushButton#primaryButton:disabled, QPushButton#accentPrimary:disabled {{
+    background-color: #334155;
+    border-color: #475569;
+    color: #64748b;
 }}
 QPushButton#accentBtn {{
     background-color: #059669;
@@ -138,6 +200,46 @@ QPushButton#accentBtn {{
 }}
 QPushButton#accentBtn:hover {{
     background-color: #047857;
+}}
+QPushButton#accentSecondary {{
+    background-color: #164e63;
+    color: #bae6fd;
+    border: 1px solid #0e7490;
+}}
+QPushButton#accentSecondary:hover {{
+    background-color: #155e75;
+    border-color: #38bdf8;
+}}
+QPushButton#modeButton {{
+    background-color: #134e4a;
+    color: #99f6e4;
+    border: 1px solid #0f766e;
+    font-weight: 700;
+}}
+QPushButton#modeButton:hover {{
+    background-color: #115e59;
+    border-color: #2dd4bf;
+}}
+QPushButton#dangerSubtle {{
+    background-color: #450a0a;
+    color: #fca5a5;
+    border: 1px solid #991b1b;
+}}
+QPushButton#dangerSubtle:hover {{
+    background-color: #7f1d1d;
+}}
+QPushButton#miniLinkButton {{
+    background-color: transparent;
+    border: none;
+    color: #38bdf8;
+    padding: 2px 6px;
+    font-size: 8.5pt;
+    font-weight: 600;
+}}
+QPushButton#miniLinkButton:hover {{
+    text-decoration: underline;
+    background-color: #0f172a;
+    border-radius: 4px;
 }}
 QPushButton#helpBadgeBtn {{
     background-color: #334155;
@@ -153,31 +255,124 @@ QPushButton#helpBadgeBtn:hover {{
     color: #ffffff;
     border-color: #0284c7;
 }}
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+QLineEdit, QComboBox {{
     background-color: #0f172a;
     color: #f1f5f9;
     border: 1px solid #475569;
-    border-radius: 4px;
-    padding: 3px 6px;
+    border-radius: 6px;
+    padding: 4px 8px;
+    min-height: 22px;
+}}
+QSpinBox, QDoubleSpinBox {{
+    background-color: #0f172a;
+    color: #f1f5f9;
+    border: 1px solid #475569;
+    border-radius: 6px;
+    padding: 2px 4px;
+    min-height: 24px;
+}}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+    border: 1.5px solid #38bdf8;
+}}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
+    background-color: #1e293b;
+    color: #64748b;
+    border-color: #334155;
 }}
 QComboBox QAbstractItemView {{
     background-color: #1e293b;
     color: #f1f5f9;
+    border: 1px solid #475569;
     selection-background-color: #0284c7;
+    selection-color: #ffffff;
+    outline: 0;
+}}
+QCheckBox, QRadioButton {{
+    color: #e2e8f0;
+    spacing: 6px;
+}}
+QCheckBox:disabled, QRadioButton:disabled {{
+    color: #64748b;
 }}
 QListWidget, QTableWidget {{
     background-color: #0f172a;
     color: #f1f5f9;
     border: 1px solid #334155;
-    border-radius: 5px;
+    border-radius: 6px;
+    alternate-background-color: #162032;
+    selection-background-color: #0c4a6e;
+    selection-color: #e0f2fe;
     gridline-color: #334155;
+    outline: 0;
 }}
 QHeaderView::section {{
     background-color: #1e293b;
     color: #e2e8f0;
-    border: 1px solid #334155;
-    padding: 4px 6px;
+    border: none;
+    border-right: 1px solid #334155;
+    border-bottom: 1px solid #475569;
+    padding: 5px 7px;
     font-weight: 700;
+}}
+QSlider::groove:horizontal {{
+    height: 4px;
+    background: #334155;
+    border-radius: 2px;
+}}
+QSlider::sub-page:horizontal {{
+    background: #38bdf8;
+    border-radius: 2px;
+}}
+QSlider::handle:horizontal {{
+    background: #0f172a;
+    border: 1.5px solid #38bdf8;
+    width: 13px;
+    height: 13px;
+    margin: -5px 0;
+    border-radius: 7px;
+}}
+QSlider::handle:horizontal:hover {{
+    background: #0c4a6e;
+}}
+QSplitter::handle {{
+    background-color: #334155;
+}}
+QSplitter::handle:horizontal {{
+    width: 4px;
+}}
+QSplitter::handle:vertical {{
+    height: 4px;
+}}
+QScrollBar:vertical {{
+    background: transparent;
+    width: 9px;
+    margin: 2px;
+}}
+QScrollBar::handle:vertical {{
+    background: #475569;
+    border-radius: 4px;
+    min-height: 24px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background: #64748b;
+}}
+QScrollBar:horizontal {{
+    background: transparent;
+    height: 9px;
+    margin: 2px;
+}}
+QScrollBar::handle:horizontal {{
+    background: #475569;
+    border-radius: 4px;
+    min-width: 24px;
+}}
+QScrollBar::handle:horizontal:hover {{
+    background: #64748b;
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
+    width: 0px;
+    height: 0px;
 }}
 QTabWidget::pane {{
     border: 1px solid #334155;
@@ -238,7 +433,7 @@ QFrame#fileSourceBar {{
     background-color: #f8fafc;
     border-bottom: 1px solid #e2e8f0;
 }}
-QFrame#chartCard, QFrame#tableCard {{
+QFrame#chartCard, QFrame#tableCard, QFrame#jmpControlsCard {{
     background-color: #ffffff;
     border: 1px solid #d6dde6;
     border-radius: 8px;
@@ -248,6 +443,9 @@ QFrame#chartToolbar {{
     border-bottom: 1px solid #e2e8f0;
     border-top-left-radius: 8px;
     border-top-right-radius: 8px;
+}}
+QFrame#chartToolbar QPushButton {{
+    padding: 4px 7px;
 }}
 QGroupBox {{
     background-color: #ffffff;
@@ -268,7 +466,7 @@ QGroupBox::title {{
 QLabel {{
     color: #374151;
 }}
-QLabel#appTitleLabel {{
+QLabel#appTitle, QLabel#appTitleLabel {{
     font-size: 11.5pt;
     font-weight: 700;
     color: #111827;
@@ -304,12 +502,12 @@ QLabel#pageLabel {{
     color: #111827;
     padding: 0 5px;
 }}
-QLabel#sectionHeader {{
+QLabel#sectionTitle, QLabel#sectionHeader {{
     font-size: 10pt;
     font-weight: 700;
     color: #111827;
 }}
-QLabel#subtleHint {{
+QLabel#mutedLabel, QLabel#subtleHint {{
     font-size: 8.5pt;
     color: #64748b;
 }}
@@ -341,7 +539,7 @@ QPushButton:disabled {{
     color: #94a3b8;
     border-color: #e2e8f0;
 }}
-QPushButton#primaryButton {{
+QPushButton#primaryBtn, QPushButton#primaryButton, QPushButton#accentPrimary {{
     background-color: #0f4c5c;
     color: #ffffff;
     border: 1px solid #0b3a47;
@@ -349,16 +547,40 @@ QPushButton#primaryButton {{
     font-size: 10pt;
     font-weight: 700;
 }}
-QPushButton#primaryButton:hover {{
+QPushButton#primaryBtn:hover, QPushButton#primaryButton:hover, QPushButton#accentPrimary:hover {{
     background-color: #0b3a47;
 }}
-QPushButton#primaryButton:pressed {{
+QPushButton#primaryBtn:pressed, QPushButton#primaryButton:pressed, QPushButton#accentPrimary:pressed {{
     background-color: #082b35;
 }}
-QPushButton#primaryButton:disabled {{
+QPushButton#primaryBtn:disabled, QPushButton#primaryButton:disabled, QPushButton#accentPrimary:disabled {{
     background-color: #94a3b8;
     border-color: #94a3b8;
     color: #f8fafc;
+}}
+QPushButton#accentBtn {{
+    background-color: #059669;
+    color: #ffffff;
+    border: 1px solid #047857;
+    padding: 6px 12px;
+    font-weight: 700;
+}}
+QPushButton#accentBtn:hover {{
+    background-color: #047857;
+}}
+QPushButton#helpBadgeBtn {{
+    background-color: #e0f2fe;
+    color: #0369a1;
+    border: 1px solid #bae6fd;
+    border-radius: 9px;
+    padding: 0px;
+    font-size: 8pt;
+    font-weight: 700;
+}}
+QPushButton#helpBadgeBtn:hover {{
+    background-color: #0284c7;
+    color: #ffffff;
+    border-color: #0284c7;
 }}
 QPushButton#accentSecondary {{
     background-color: #eef6f8;
@@ -399,7 +621,7 @@ QPushButton#miniLinkButton:hover {{
     background-color: #eef6f8;
     border-radius: 4px;
 }}
-QLineEdit, QComboBox, QSpinBox {{
+QLineEdit, QComboBox {{
     background-color: #ffffff;
     border: 1px solid #cbd5e1;
     border-radius: 6px;
@@ -407,10 +629,18 @@ QLineEdit, QComboBox, QSpinBox {{
     color: #111827;
     min-height: 22px;
 }}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{
+QSpinBox, QDoubleSpinBox {{
+    background-color: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 2px 4px;
+    color: #111827;
+    min-height: 24px;
+}}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
     border: 1.5px solid #0f4c5c;
 }}
-QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
     background-color: #f1f5f9;
     color: #94a3b8;
     border-color: #e2e8f0;
@@ -590,7 +820,27 @@ def _build_dark_palette() -> QPalette:
     pal.setColor(QPalette.ColorRole.Mid, QColor("#475569"))
     pal.setColor(QPalette.ColorRole.Dark, QColor("#0f172a"))
     pal.setColor(QPalette.ColorRole.Shadow, QColor("#020617"))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText, QColor("#64748b"))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor("#64748b"))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor("#64748b"))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Base, QColor("#1e293b"))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Button, QColor("#1e293b"))
     return pal
+
+
+def _ensure_offscreen_fonts() -> None:
+    """Register bundled TrueType fonts in headless offscreen mode when the system font DB is empty."""
+    if QFontDatabase.families():
+        return
+    try:
+        import matplotlib
+        ttf_dir = Path(matplotlib.get_data_path()) / "fonts" / "ttf"
+        for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf"):
+            font_path = ttf_dir / name
+            if font_path.is_file():
+                QFontDatabase.addApplicationFont(str(font_path))
+    except Exception:
+        pass
 
 
 def apply_app_theme(app: QApplication | None = None, theme: str = "light", force: bool = False) -> None:
@@ -599,6 +849,7 @@ def apply_app_theme(app: QApplication | None = None, theme: str = "light", force
     instance = app or QApplication.instance()
     if instance is None or not isinstance(instance, QApplication):
         return
+    _ensure_offscreen_fonts()
     norm_theme = "dark" if str(theme).lower() == "dark" else "light"
     if instance.property("_auto_charting_themed") is True and instance.property("_auto_charting_theme") == norm_theme and not force:
         return
@@ -660,11 +911,21 @@ def set_status_message(label: QLabel, message: str, level: str = "info") -> None
         "info": ("ℹ", "#1e293b" if not is_dark else "#e2e8f0", "#f8fafc" if not is_dark else "#1e293b", "#cbd5e1" if not is_dark else "#334155"),
     }
     icon, fg, bg, border = palette_map.get(level, palette_map["info"])
+    label.setProperty("_status_level", level)
+    label.setProperty("_status_raw_msg", message)
     label.setText(f"{icon}  {message}")
     label.setStyleSheet(
         f"color: {fg}; background-color: {bg}; border: 1px solid {border}; "
         "border-radius: 5px; padding: 3px 8px; font-weight: 600;"
     )
+
+
+def refresh_status_message_theme(label: QLabel) -> None:
+    """Re-apply theme-appropriate colors to a status label without changing its text."""
+    raw = label.property("_status_raw_msg")
+    level = label.property("_status_level") or "info"
+    if raw is not None:
+        set_status_message(label, str(raw), str(level))
 
 
 class HelpBadge(QPushButton):
@@ -678,12 +939,6 @@ class HelpBadge(QPushButton):
         self._title = title
         self._description = description
         self.setToolTip(f"<b>{title}</b><br>{description}")
-        if not QApplication.instance() or _CURRENT_THEME == "light":
-            self.setStyleSheet(
-                "QPushButton#helpBadgeBtn { background-color: #e0f2fe; color: #0369a1; "
-                "border: 1px solid #bae6fd; border-radius: 9px; font-size: 8pt; font-weight: 700; padding: 0; }"
-                "QPushButton#helpBadgeBtn:hover { background-color: #0284c7; color: #ffffff; }"
-            )
         self.clicked.connect(self._show_callout)
 
     def set_help(self, title: str, description: str) -> None:
@@ -698,11 +953,18 @@ class HelpBadge(QPushButton):
 class GuidedTourDialog(QDialog):
     """Step-by-step onboarding bubble guide for new users."""
 
-    def __init__(self, steps: list[tuple[str, str]], title: str = "Quick Start Guide", parent: QWidget | None = None):
+    def __init__(
+        self,
+        steps: list[tuple[str, str]],
+        title: str = "Quick Start Guide",
+        parent: QWidget | None = None,
+        lang: str = DEFAULT_LANGUAGE,
+    ):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(560, 320)
         self._steps = steps
+        self._lang = lang
         self._idx = 0
 
         layout = QVBoxLayout(self)
@@ -719,10 +981,10 @@ class GuidedTourDialog(QDialog):
         layout.addWidget(self.lbl_counter)
 
         nav = QHBoxLayout()
-        self.btn_prev = QPushButton("← Back")
-        self.btn_next = QPushButton("Next →")
+        self.btn_prev = QPushButton(tr("tour_back", lang))
+        self.btn_next = QPushButton(tr("tour_next", lang))
         self.btn_next.setObjectName("primaryBtn")
-        self.btn_close = QPushButton("Done")
+        self.btn_close = QPushButton(tr("tour_done", lang))
         self.btn_prev.clicked.connect(lambda: self._go(-1))
         self.btn_next.clicked.connect(lambda: self._go(1))
         self.btn_close.clicked.connect(self.accept)
@@ -741,7 +1003,9 @@ class GuidedTourDialog(QDialog):
         if not self._steps:
             return
         step_title, step_desc = self._steps[self._idx]
-        self.lbl_step.setText(f"Step {self._idx + 1} of {len(self._steps)}: {step_title}")
+        self.lbl_step.setText(
+            tr("tour_step_fmt", self._lang, idx=self._idx + 1, total=len(self._steps), title=step_title)
+        )
         self.lbl_body.setText(step_desc)
         self.lbl_counter.setText("  ".join("●" if i == self._idx else "○" for i in range(len(self._steps))))
         self.btn_prev.setEnabled(self._idx > 0)
@@ -825,6 +1089,7 @@ class MultiSheetDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        disable_wheel_on_combos(self)
 
     def selected(self) -> list[str]:
         return [i.text() for i in self.items.selectedItems()]
@@ -881,6 +1146,7 @@ class InsightHeaderDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        disable_wheel_on_combos(self)
 
     def _populate_preview(self, preview_rows: list[list[str]], select_row: int) -> None:
         max_cols = max((len(r) for r in preview_rows), default=0)
@@ -936,6 +1202,7 @@ class ExportOptionsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        disable_wheel_on_combos(self)
 
     def selected(self) -> dict[str, bool]:
         return {k: v.isChecked() for k, v in self.options.items()}

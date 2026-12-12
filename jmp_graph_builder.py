@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from matplotlib.ticker import AutoMinorLocator, MultipleLocator
+from matplotlib.ticker import AutoMinorLocator, FuncFormatter, MultipleLocator
 from matplotlib.widgets import RectangleSelector
 from PySide6.QtCore import QBuffer, QEvent, QEventLoop, QIODevice, QMimeData, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QCursor, QDrag, QIcon, QImage, QPainter, QPen, QPixmap, QPolygon
@@ -326,8 +326,19 @@ class JMPGraphBuilderWindow(QMainWindow):
         self._extra_zones: dict[str, str | None] = {"Map Shape": None, "Size": None, "Interval": None, "Freq": None}
         self._active_elements: list[str] = ["Points"]
         self._undo_stack: list[tuple[dict[str, str | None], dict[str, str | None], list[str]]] = []
-        self._y_axis_settings = AxisSettings(minor_ticks=4, dec=2)
-        self._x_axis_settings = AxisSettings(minor_ticks=0, dec=2, label_orientation="Automatic")
+        self._y_axis_settings = AxisSettings(
+            fmt="Best",
+            minor_ticks=4,
+            dec=3,
+            major_grid=True,
+            major_grid_color="#e5e7eb",
+        )
+        self._x_axis_settings = AxisSettings(
+            fmt="Best",
+            minor_ticks=0,
+            dec=2,
+            label_orientation="Automatic",
+        )
         self._specs_seeded = False
         self._custom_title: str | None = None
         self._custom_xlabel: str | None = None
@@ -563,6 +574,7 @@ class JMPGraphBuilderWindow(QMainWindow):
         self.cb_err_interval.currentTextChanged.connect(lambda *_: self.render_graph())
         self.cb_interval_style = QComboBox()
         self.cb_interval_style.addItems(["Error Bar", "Band"])
+        self.cb_interval_style.currentTextChanged.connect(lambda *_: self.render_graph())
         self.cb_jitter = QComboBox()
         self.cb_jitter.addItems(["Auto", "None", "Random Uniform"])
         self.cb_jitter.currentTextChanged.connect(lambda *_: self.render_graph())
@@ -602,12 +614,31 @@ class JMPGraphBuilderWindow(QMainWindow):
         c_grid.setContentsMargins(6, 4, 8, 8)
         c_grid.setSpacing(4)
 
+        title_row_w = QWidget()
+        tr_lay = QHBoxLayout(title_row_w)
+        tr_lay.setContentsMargins(0, 0, 0, 0)
+        tr_lay.setSpacing(8)
         self.lbl_graph_title = QLabel("Title")
         self.lbl_graph_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_graph_title.setStyleSheet("font-weight: 700; font-size: 13px; color: #1f2328;")
         self.lbl_graph_title.setToolTip("Double-click to rename chart title")
         self.lbl_graph_title.installEventFilter(self)
-        c_grid.addWidget(self.lbl_graph_title, 0, 1)
+        tr_lay.addWidget(self.lbl_graph_title, 1)
+
+        self._page_bar = QWidget()
+        pb_lay = QHBoxLayout(self._page_bar)
+        pb_lay.setContentsMargins(0, 0, 0, 0)
+        pb_lay.setSpacing(4)
+        self._lbl_page_name = QLabel("Page:")
+        self._lbl_page_name.setStyleSheet("font-weight: 700; font-size: 11px; color: #1f2328;")
+        self._cmb_page_value = QComboBox()
+        self._cmb_page_value.setMinimumWidth(110)
+        self._cmb_page_value.currentIndexChanged.connect(lambda *_: self.render_graph())
+        pb_lay.addWidget(self._lbl_page_name)
+        pb_lay.addWidget(self._cmb_page_value)
+        self._page_bar.setVisible(False)
+        tr_lay.addWidget(self._page_bar)
+        c_grid.addWidget(title_row_w, 0, 1)
 
         self._zone_widgets: dict[str, _DropZoneWidget] = {}
 
@@ -809,6 +840,23 @@ class JMPGraphBuilderWindow(QMainWindow):
         self._update_action_buttons()
         self.render_graph()
 
+    def _refresh_page_selector(self) -> None:
+        page_col = self._zone_values.get("Page")
+        if not hasattr(self, "_cmb_page_value"):
+            return
+        self._cmb_page_value.blockSignals(True)
+        self._cmb_page_value.clear()
+        if page_col and page_col in self._model.df.columns:
+            self._lbl_page_name.setText(f"Page ({self._display_col(page_col)}):")
+            self._cmb_page_value.addItem("All", None)
+            vals = list(dict.fromkeys(self._model.df[page_col].dropna().astype(str).tolist()))
+            for v in vals:
+                self._cmb_page_value.addItem(v, v)
+            self._page_bar.setVisible(True)
+        else:
+            self._page_bar.setVisible(False)
+        self._cmb_page_value.blockSignals(False)
+
     def _set_zone_internal(self, zone_name: str, col_name: str | None) -> None:
         clean = str(col_name).strip() if col_name else None
         if clean and clean not in self._model.df.columns:
@@ -819,6 +867,8 @@ class JMPGraphBuilderWindow(QMainWindow):
             self._extra_zones[zone_name] = clean
         if zone_name in self._zone_widgets:
             self._zone_widgets[zone_name].set_column(clean, self._display_col(clean) if clean else None)
+        if zone_name == "Page":
+            self._refresh_page_selector()
 
     def assign_zone(self, zone_name: str, col_name: str | None) -> None:
         self._push_undo_state()
@@ -1287,17 +1337,57 @@ class JMPGraphBuilderWindow(QMainWindow):
             self.legend_layout.addWidget(row_w)
 
     # ── Axis Settings & Reference Line Application ───────────────────────
-    def _apply_jmp_axis_settings(self, ax, settings: AxisSettings, is_y: bool = True) -> None:
-        if settings.scale_type == "Log":
-            if is_y:
-                ax.set_yscale("log")
-            else:
-                ax.set_xscale("log")
+    @staticmethod
+    def _make_tick_formatter(settings: AxisSettings) -> FuncFormatter:
+        fmt = settings.fmt
+        dec = max(0, int(settings.dec))
+        use_sep = bool(settings.thousands_sep)
+
+        def _fmt(val: float, _pos: int | None = None) -> str:
+            if not np.isfinite(val):
+                return ""
+            if fmt == "Percent":
+                v = val * 100.0
+                return f"{v:,.{dec}f}%" if use_sep else f"{v:.{dec}f}%"
+            if fmt == "Scientific":
+                return f"{val:.{dec}e}"
+            if fmt == "Fixed Dec":
+                return f"{val:,.{dec}f}" if use_sep else f"{val:.{dec}f}"
+            # "Best"
+            if abs(val) >= 1e6 or (0 < abs(val) < 1e-4):
+                return f"{val:.{max(2, dec)}e}"
+            return f"{val:,.{max(3, dec + 2)}g}" if use_sep else f"{val:.{max(3, dec + 2)}g}"
+
+        return FuncFormatter(_fmt)
+
+    def _apply_jmp_axis_settings(
+        self,
+        ax,
+        settings: AxisSettings,
+        is_y: bool = True,
+        *,
+        is_categorical: bool = False,
+    ) -> None:
+        if settings.scale_type == "Log" and not is_categorical:
+            lo, hi = ax.get_ylim() if is_y else ax.get_xlim()
+            eff_min = settings.minimum if settings.minimum is not None else lo
+            eff_max = settings.maximum if settings.maximum is not None else hi
+            if (eff_min is not None and eff_min > 0) or (eff_max is not None and eff_max > 0):
+                try:
+                    if is_y:
+                        ax.set_yscale("log")
+                    else:
+                        ax.set_xscale("log")
+                except ValueError:
+                    pass
 
         if settings.minimum is not None or settings.maximum is not None:
             lo, hi = ax.get_ylim() if is_y else ax.get_xlim()
             nlo = settings.minimum if settings.minimum is not None else lo
             nhi = settings.maximum if settings.maximum is not None else hi
+            if settings.scale_type == "Log" and not is_categorical:
+                nlo = max(nlo, 1e-12)
+                nhi = max(nhi, nlo * 10.0)
             if settings.reverse_order:
                 nlo, nhi = nhi, nlo
             if is_y:
@@ -1312,35 +1402,77 @@ class JMPGraphBuilderWindow(QMainWindow):
                 ax.set_xlim(hi, lo)
 
         axis_obj = ax.yaxis if is_y else ax.xaxis
-        if settings.increment is not None and settings.increment > 0:
-            axis_obj.set_major_locator(MultipleLocator(settings.increment))
-        if settings.minor_ticks > 0 and settings.minor_ticks_show:
-            axis_obj.set_minor_locator(AutoMinorLocator(settings.minor_ticks + 1))
+        if not is_categorical:
+            if settings.increment is not None and settings.increment > 0:
+                try:
+                    axis_obj.set_major_locator(MultipleLocator(settings.increment, offset=settings.tick_offset))
+                except TypeError:
+                    axis_obj.set_major_locator(MultipleLocator(settings.increment))
+            if settings.minor_ticks > 0 and settings.minor_ticks_show:
+                axis_obj.set_minor_locator(AutoMinorLocator(settings.minor_ticks + 1))
+            axis_obj.set_major_formatter(self._make_tick_formatter(settings))
 
         direction = "in" if settings.ticks_inside else "out"
         tick_size = 7.8
-        ax.tick_params(axis="y" if is_y else "x", which="major", direction=direction, length=4 if settings.major_ticks else 0, labelsize=tick_size)
-        ax.tick_params(axis="y" if is_y else "x", which="minor", direction=direction, length=2.5 if settings.minor_ticks_show else 0)
+        show_labels = bool(settings.major_labels and settings.show_tick_labels)
+        rot_kw: dict[str, Any] = {}
+        if not is_y and not is_categorical:
+            if settings.label_orientation == "Vertical":
+                rot_kw["labelrotation"] = 90
+            elif settings.label_orientation == "Slanted":
+                rot_kw["labelrotation"] = 38
+            elif settings.label_orientation == "Horizontal":
+                rot_kw["labelrotation"] = 0
+
+        ax.tick_params(
+            axis="y" if is_y else "x",
+            which="major",
+            direction=direction,
+            length=4 if settings.major_ticks else 0,
+            labelsize=tick_size,
+            labelleft=show_labels if is_y else None,
+            labelbottom=show_labels if not is_y else None,
+            **{k: v for k, v in rot_kw.items()},
+        )
+        ax.tick_params(
+            axis="y" if is_y else "x",
+            which="minor",
+            direction=direction,
+            length=2.5 if settings.minor_ticks_show else 0,
+        )
 
         if settings.major_grid:
-            ax.grid(True, which="major", axis="y" if is_y else "x", color=settings.major_grid_color, linewidth=0.6, alpha=0.8)
+            ax.grid(True, which="major", axis="y" if is_y else "x", color=settings.major_grid_color, linewidth=0.6, alpha=0.85)
         if settings.minor_grid:
-            ax.grid(True, which="minor", axis="y" if is_y else "x", color=settings.minor_grid_color, linewidth=0.4, alpha=0.7)
+            ax.grid(True, which="minor", axis="y" if is_y else "x", color=settings.minor_grid_color, linewidth=0.4, alpha=0.75)
 
         # Reference lines & shaded spec ranges
+        ls_map = {"solid": "-", "dashed": "--", "dotted": ":", "dashdot": "-."}
         if is_y:
             x_lo, x_hi = ax.get_xlim()
+            x_min, x_max = min(x_lo, x_hi), max(x_lo, x_hi)
             for rl in settings.ref_lines:
                 alpha = max(0.1, min(1.0, rl.opacity / 100.0))
                 if rl.is_range and rl.max_value is not None:
                     ax.axhspan(min(rl.value, rl.max_value), max(rl.value, rl.max_value), color=rl.line_color, alpha=min(0.22, alpha * 0.22), zorder=1)
                 else:
-                    ls_map = {"solid": "-", "dashed": "--", "dotted": ":", "dashdot": "-."}
                     ax.axhline(rl.value, color=rl.line_color, linestyle=ls_map.get(rl.line_style, "--"), linewidth=rl.line_width, alpha=alpha, zorder=2)
                     if rl.label:
-                        ha = "right" if rl.label_position == "Inside" else "left"
-                        x_pos = x_hi if rl.label_axis_side == "Opposite" else x_lo
-                        ax.text(x_pos, rl.value, f" {rl.label} ", color=rl.label_color, fontsize=7.8, va="bottom", ha=ha, zorder=8)
+                        is_opp = rl.label_axis_side == "Opposite"
+                        x_pos = x_max if is_opp else x_min
+                        ha = "right" if is_opp else "left"
+                        ax.text(x_pos, rl.value, f" {rl.label} ", color=rl.label_color, fontsize=7.6, va="bottom", ha=ha, clip_on=True, zorder=8)
+        else:
+            y_lo, y_hi = ax.get_ylim()
+            y_max = max(y_lo, y_hi)
+            for rl in settings.ref_lines:
+                alpha = max(0.1, min(1.0, rl.opacity / 100.0))
+                if rl.is_range and rl.max_value is not None:
+                    ax.axvspan(min(rl.value, rl.max_value), max(rl.value, rl.max_value), color=rl.line_color, alpha=min(0.22, alpha * 0.22), zorder=1)
+                else:
+                    ax.axvline(rl.value, color=rl.line_color, linestyle=ls_map.get(rl.line_style, "--"), linewidth=rl.line_width, alpha=alpha, zorder=2)
+                    if rl.label:
+                        ax.text(rl.value, y_max, f" {rl.label} ", color=rl.label_color, fontsize=7.6, va="top", ha="left", rotation=90, clip_on=True, zorder=8)
 
     @staticmethod
     def _compute_label_layout(n_items: int, panel_w_in: float, max_chars: int) -> tuple[float, float]:
@@ -1550,15 +1682,15 @@ class JMPGraphBuilderWindow(QMainWindow):
                 if np.isfinite(pts).any():
                     ax.step(xs, pts, where="mid", color=col, linestyle=ls, linewidth=1.1, zorder=6)
 
-            # Label every contiguous USL segment just above the line, LSL just below, Nominal at left margin
+            # Label every contiguous USL segment just above the line, LSL just below, Nominal centered cleanly
             n_cats = len(x_categories)
             for seg_start, seg_end, val in _contiguous_runs(usl_pts):
-                if seg_start == 0:
-                    x_pos = float(seg_start) + 0.15
-                    ha = "left"
-                elif seg_end == n_cats - 1:
-                    x_pos = float(seg_end) - 0.15
+                if seg_end == n_cats - 1 and seg_start > 0:
+                    x_pos = float(seg_end) + 0.25
                     ha = "right"
+                elif seg_start == 0 or seg_start <= 2:
+                    x_pos = max(-0.45, float(seg_start) - 0.15)
+                    ha = "left"
                 else:
                     x_pos = 0.5 * (seg_start + seg_end)
                     ha = "center"
@@ -1577,12 +1709,12 @@ class JMPGraphBuilderWindow(QMainWindow):
                 )
 
             for seg_start, seg_end, val in _contiguous_runs(lsl_pts):
-                if seg_start == 0:
-                    x_pos = float(seg_start) + 0.15
-                    ha = "left"
-                elif seg_end == n_cats - 1:
-                    x_pos = float(seg_end) - 0.15
+                if seg_end == n_cats - 1 and seg_start > 0:
+                    x_pos = float(seg_end) + 0.25
                     ha = "right"
+                elif seg_start == 0 or seg_start <= 2:
+                    x_pos = max(-0.45, float(seg_start) - 0.15)
+                    ha = "left"
                 else:
                     x_pos = 0.5 * (seg_start + seg_end)
                     ha = "center"
@@ -1601,7 +1733,11 @@ class JMPGraphBuilderWindow(QMainWindow):
                 )
 
             for seg_start, seg_end, val in _contiguous_runs(tgt_pts):
-                if seg_start == 0:
+                if (seg_end - seg_start) <= 3:
+                    x_pos = 0.5 * (seg_start + seg_end)
+                    ha = "center"
+                    xyoff = (0, 2)
+                elif seg_start == 0:
                     x_pos = float(seg_start) + 0.15
                     ha = "left"
                     xyoff = (2, 2)
@@ -1623,6 +1759,7 @@ class JMPGraphBuilderWindow(QMainWindow):
                     fontweight="bold",
                     va="bottom",
                     ha=ha,
+                    bbox=dict(boxstyle="round,pad=0.1", fc="#ffffff", ec="none", alpha=0.72),
                     clip_on=True,
                     zorder=8,
                 )
@@ -1640,6 +1777,7 @@ class JMPGraphBuilderWindow(QMainWindow):
             ax.axhspan(min(y_lsl, y_usl), max(y_lsl, y_usl), facecolor="#d8fcfc", alpha=0.75, zorder=0)
 
         existing_vals = [rl.value for rl in self._y_axis_settings.ref_lines]
+        x_min = min(x_lo, x_hi)
         for val, prefix, col, ls in (
             (y_usl, "USL", "#c84b59", "--"),
             (y_tgt, "Nominal", "#2f8f5b", "-."),
@@ -1650,7 +1788,344 @@ class JMPGraphBuilderWindow(QMainWindow):
             if any(abs(ev - val) < 1e-9 for ev in existing_vals):
                 continue
             ax.axhline(val, color=col, linestyle=ls, linewidth=1.1, zorder=6)
-            ax.text(x_lo, val, f" {prefix} ({val:g}) ", color=col, fontsize=spec_fs, va="bottom", ha="left", zorder=8)
+            ax.text(x_min, val, f" {prefix} ({val:g}) ", color=col, fontsize=spec_fs, va="bottom", ha="left", clip_on=True, zorder=8)
+
+    # ── Element Rendering Helpers ────────────────────────────────────────
+    @staticmethod
+    def _agg_stat(vals: np.ndarray, stat_name: str) -> float:
+        fin = vals[np.isfinite(vals)]
+        if fin.size == 0:
+            return float("nan")
+        if stat_name == "Median":
+            return float(np.median(fin))
+        if stat_name == "Min":
+            return float(np.min(fin))
+        if stat_name == "Max":
+            return float(np.max(fin))
+        return float(np.mean(fin))
+
+    @staticmethod
+    def _err_stat(vals: np.ndarray, err_mode: str) -> float:
+        fin = vals[np.isfinite(vals)]
+        if fin.size <= 1 or err_mode in ("None", "Auto"):
+            if err_mode != "Auto" or fin.size <= 1:
+                return 0.0
+            return float(np.std(fin, ddof=1) / np.sqrt(fin.size))
+        sd = float(np.std(fin, ddof=1))
+        return sd / float(np.sqrt(fin.size)) if err_mode == "Std Err" else sd
+
+    def _render_heatmap_elem(
+        self,
+        ax,
+        sub: pd.DataFrame,
+        x_col: str | None,
+        y_col: str | None,
+        x_categories: list[str],
+        xv_all: np.ndarray,
+        yv_all: np.ndarray,
+    ) -> None:
+        y_is_num = bool(y_col and self._model.column_types.get(y_col) == "Numeric")
+        if x_categories and y_col and not y_is_num:
+            y_cats = list(dict.fromkeys(sub[y_col].fillna("Missing").astype(str).tolist()))[:20]
+            mat = np.zeros((len(y_cats), len(x_categories)), dtype=float)
+            x_s = sub[x_col].astype(str).to_numpy()
+            y_s = sub[y_col].fillna("Missing").astype(str).to_numpy()
+            for yi, yc in enumerate(y_cats):
+                for xi, xc in enumerate(x_categories):
+                    mat[yi, xi] = float(np.sum((x_s == xc) & (y_s == yc)))
+            ax.pcolormesh(np.arange(len(x_categories) + 1) - 0.5, np.arange(len(y_cats) + 1) - 0.5, mat, cmap="YlGnBu", shading="flat", zorder=2)
+            ax.set_yticks(range(len(y_cats)), y_cats, fontsize=7.8)
+            if len(x_categories) <= 12 and len(y_cats) <= 12:
+                vmax = max(1.0, float(np.max(mat)))
+                for yi in range(len(y_cats)):
+                    for xi in range(len(x_categories)):
+                        v = int(mat[yi, xi])
+                        ax.text(xi, yi, str(v), ha="center", va="center", fontsize=7.5, color="#ffffff" if v > vmax * 0.55 else "#0f172a", zorder=4)
+            return
+
+        if x_categories and y_col and y_is_num:
+            fin_y = yv_all[np.isfinite(yv_all)]
+            if fin_y.size == 0:
+                return
+            n_ybins = min(20, max(6, int(np.sqrt(fin_y.size))))
+            y_edges = np.linspace(float(np.min(fin_y)), float(np.max(fin_y)) + 1e-9, n_ybins + 1)
+            mat = np.zeros((n_ybins, len(x_categories)), dtype=float)
+            x_s = sub[x_col].astype(str).to_numpy()
+            for xi, xc in enumerate(x_categories):
+                vals_c = yv_all[(x_s == xc) & np.isfinite(yv_all)]
+                if vals_c.size:
+                    cnt, _ = np.histogram(vals_c, bins=y_edges)
+                    mat[:, xi] = cnt
+            x_edges = np.arange(len(x_categories) + 1, dtype=float) - 0.5
+            ax.pcolormesh(x_edges, y_edges, mat, cmap="YlGnBu", shading="flat", alpha=0.88, zorder=2)
+            return
+
+        col_z_name = self._zone_values.get("Color")
+        z_is_num = bool(col_z_name and col_z_name in sub.columns and self._model.column_types.get(col_z_name) == "Numeric")
+        fin = np.isfinite(xv_all) & np.isfinite(yv_all)
+        if not np.any(fin):
+            return
+        xf, yf = xv_all[fin], yv_all[fin]
+        if np.allclose(xf, xf[0]) and np.allclose(yf, yf[0]):
+            ax.scatter(xf, yf, c="#2563eb", s=30, zorder=3)
+            return
+        nx = min(24, max(6, int(np.sqrt(xf.size))))
+        ny = min(24, max(6, int(np.sqrt(yf.size))))
+        if z_is_num and col_z_name:
+            zv = pd.to_numeric(sub[col_z_name], errors="coerce").to_numpy(dtype=float)[fin]
+            fin_z = np.isfinite(zv)
+            if np.any(fin_z):
+                xf, yf, zv = xf[fin_z], yf[fin_z], zv[fin_z]
+                h_cnt, xe, ye = np.histogram2d(xf, yf, bins=(nx, ny))
+                h_sum, _, _ = np.histogram2d(xf, yf, bins=(xe, ye), weights=zv)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    mean_z = np.where(h_cnt > 0, h_sum / np.maximum(h_cnt, 1.0), np.nan)
+                ax.pcolormesh(xe, ye, np.ma.masked_invalid(mean_z.T), cmap="RdYlBu_r", shading="flat", alpha=0.9, zorder=2)
+                return
+        h, xe, ye = np.histogram2d(xf, yf, bins=(nx, ny))
+        ax.pcolormesh(xe, ye, h.T, cmap="YlGnBu", shading="flat", alpha=0.88, zorder=2)
+
+    def _render_histogram_elem(
+        self,
+        ax,
+        sub: pd.DataFrame,
+        x_col: str | None,
+        y_col: str | None,
+        col_col: str | None,
+        color_map: dict[str, str],
+        x_categories: list[str],
+        xv_all: np.ndarray,
+        yv_all: np.ndarray,
+    ) -> str:
+        """Render Histogram element; returns 'count_x', 'count_y', or '' for axis labeling."""
+        has_color = bool(col_col and col_col in sub.columns)
+        if x_categories and y_col and self._model.column_types.get(y_col) == "Numeric":
+            fin_y = yv_all[np.isfinite(yv_all)]
+            if fin_y.size == 0:
+                return ""
+            n_bins = min(18, max(6, int(np.sqrt(fin_y.size))))
+            y_lo, y_hi = float(np.min(fin_y)), float(np.max(fin_y))
+            if y_hi <= y_lo:
+                y_hi = y_lo + 1.0
+            edges = np.linspace(y_lo, y_hi, n_bins + 1)
+            heights = np.diff(edges)
+            x_s = sub[x_col].astype(str).to_numpy()
+            for xi, cat in enumerate(x_categories):
+                vals_c = yv_all[(x_s == cat) & np.isfinite(yv_all)]
+                if vals_c.size == 0:
+                    continue
+                cnt, _ = np.histogram(vals_c, bins=edges)
+                cmax = max(1.0, float(np.max(cnt)))
+                widths = (cnt / cmax) * 0.38
+                ax.barh(edges[:-1], widths, height=heights * 0.92, left=xi - widths * 0.5, align="edge", color="#3b6fd8", edgecolor="#1e3a8a", linewidth=0.5, alpha=0.82, zorder=3)
+            return ""
+
+        use_horiz = bool(y_col and self._model.column_types.get(y_col) == "Numeric" and not x_col)
+        target_vals = yv_all if (y_col and self._model.column_types.get(y_col) == "Numeric") else xv_all
+        fin = target_vals[np.isfinite(target_vals)]
+        if fin.size == 0:
+            return ""
+        n_bins = min(30, max(6, int(np.ceil(np.log2(fin.size) + 1) * 1.5)))
+        orient = "horizontal" if use_horiz else "vertical"
+        if has_color:
+            groups = []
+            labels = []
+            colors = []
+            for g_val, grp in sub.groupby(sub[col_col].astype(str), sort=False):
+                col_src = y_col if (y_col and self._model.column_types.get(y_col) == "Numeric") else x_col
+                arr = pd.to_numeric(grp[col_src], errors="coerce").to_numpy(dtype=float)
+                arr = arr[np.isfinite(arr)]
+                if arr.size:
+                    groups.append(arr)
+                    labels.append(str(g_val))
+                    colors.append(color_map.get(str(g_val), "#3b6fd8"))
+            if groups:
+                ax.hist(groups, bins=n_bins, orientation=orient, color=colors, edgecolor="#1e293b", linewidth=0.5, alpha=0.80, stacked=True, zorder=3)
+        else:
+            ax.hist(fin, bins=n_bins, orientation=orient, color="#3b6fd8", edgecolor="#1e3a8a", linewidth=0.6, alpha=0.82, zorder=3)
+        return "count_x" if use_horiz else "count_y"
+
+    def _render_bar_elem(
+        self,
+        ax,
+        sub: pd.DataFrame,
+        x_col: str | None,
+        y_col: str | None,
+        col_col: str | None,
+        color_map: dict[str, str],
+        x_categories: list[str],
+        xv_all: np.ndarray,
+        yv_all: np.ndarray,
+    ) -> str:
+        """Render Bar element; returns 'count_y' if Y is count else ''."""
+        stat_choice = self.cb_summary_stat.currentText()
+        stat_name = "Mean" if stat_choice == "None" else stat_choice
+        err_mode = self.cb_err_interval.currentText()
+        has_y = bool(y_col and y_col in sub.columns and self._model.column_types.get(y_col) == "Numeric")
+        has_color = bool(col_col and col_col in sub.columns)
+
+        if x_categories:
+            x_s = sub[x_col].astype(str).to_numpy()
+            if has_color:
+                c_vals = list(dict.fromkeys(sub[col_col].astype(str).tolist()))
+                n_grp = max(1, len(c_vals))
+                total_w = 0.76
+                bar_w = total_w / n_grp
+                c_arr = sub[col_col].astype(str).to_numpy()
+                for gi, cv in enumerate(c_vals):
+                    offset = (gi - (n_grp - 1) / 2.0) * bar_w
+                    heights = []
+                    errs = []
+                    pos = []
+                    for xi, cat in enumerate(x_categories):
+                        m = (x_s == cat) & (c_arr == cv)
+                        if not np.any(m):
+                            continue
+                        if has_y:
+                            vals_c = yv_all[m & np.isfinite(yv_all)]
+                            if vals_c.size == 0:
+                                continue
+                            heights.append(self._agg_stat(vals_c, stat_name))
+                            errs.append(self._err_stat(vals_c, err_mode) if err_mode in ("Std Dev", "Std Err") else 0.0)
+                        else:
+                            heights.append(float(np.sum(m)))
+                            errs.append(0.0)
+                        pos.append(xi + offset)
+                    if pos:
+                        kw_err = {"yerr": errs, "capsize": 2.5, "error_kw": {"elinewidth": 0.9, "ecolor": "#334155"}} if any(e > 0 for e in errs) else {}
+                        bars = ax.bar(pos, heights, width=bar_w * 0.92, color=color_map.get(cv, _JMP_PALETTE[gi % len(_JMP_PALETTE)]), edgecolor="#334155", linewidth=0.6, alpha=0.88, zorder=3, **kw_err)
+                        for b in bars:
+                            row_ids = sub.index[c_arr == cv].tolist()
+                            self._artist_rows.append((b, row_ids, f"{cv}"))
+            else:
+                heights = []
+                errs = []
+                pos = []
+                for xi, cat in enumerate(x_categories):
+                    m = x_s == cat
+                    if has_y:
+                        vals_c = yv_all[m & np.isfinite(yv_all)]
+                        if vals_c.size == 0:
+                            continue
+                        heights.append(self._agg_stat(vals_c, stat_name))
+                        errs.append(self._err_stat(vals_c, err_mode) if err_mode in ("Std Dev", "Std Err") else 0.0)
+                    else:
+                        heights.append(float(np.sum(m)))
+                        errs.append(0.0)
+                    pos.append(xi)
+                if pos:
+                    kw_err = {"yerr": errs, "capsize": 2.5, "error_kw": {"elinewidth": 0.9, "ecolor": "#334155"}} if any(e > 0 for e in errs) else {}
+                    ax.bar(pos, heights, width=0.62, color="#3b6fd8", edgecolor="#1e3a8a", linewidth=0.6, alpha=0.88, zorder=3, **kw_err)
+            return "" if has_y else "count_y"
+
+        # Numeric X or no X
+        fin_x = xv_all[np.isfinite(xv_all)]
+        if fin_x.size == 0:
+            return ""
+        n_bins = min(16, max(4, int(np.sqrt(fin_x.size))))
+        x_lo, x_hi = float(np.min(fin_x)), float(np.max(fin_x))
+        if x_hi <= x_lo:
+            x_hi = x_lo + 1.0
+        edges = np.linspace(x_lo, x_hi, n_bins + 1)
+        centers = 0.5 * (edges[:-1] + edges[1:])
+        bw = (edges[1] - edges[0]) * 0.85
+        if has_y:
+            heights = []
+            pos = []
+            for bi in range(n_bins):
+                if bi == n_bins - 1:
+                    m = (xv_all >= edges[bi]) & (xv_all <= edges[bi + 1])
+                else:
+                    m = (xv_all >= edges[bi]) & (xv_all < edges[bi + 1])
+                vals_b = yv_all[m & np.isfinite(yv_all)]
+                if vals_b.size:
+                    heights.append(self._agg_stat(vals_b, stat_name))
+                    pos.append(centers[bi])
+            if pos:
+                ax.bar(pos, heights, width=bw, color="#3b6fd8", edgecolor="#1e3a8a", linewidth=0.6, alpha=0.88, zorder=3)
+            return ""
+        cnt, _ = np.histogram(fin_x, bins=edges)
+        ax.bar(centers, cnt, width=bw, color="#3b6fd8", edgecolor="#1e3a8a", linewidth=0.6, alpha=0.88, zorder=3)
+        return "count_y"
+
+    def _render_smoother_elem(
+        self,
+        ax,
+        sub: pd.DataFrame,
+        x_col: str | None,
+        y_col: str | None,
+        col_col: str | None,
+        color_map: dict[str, str],
+        x_categories: list[str],
+    ) -> None:
+        has_color = bool(col_col and col_col in sub.columns)
+        grp_iter = sub.groupby(sub[col_col].astype(str), sort=False) if has_color else [("Smoother", sub)]
+        err_mode = self.cb_err_interval.currentText()
+        for idx, (g_val, grp) in enumerate(grp_iter):
+            c_hex = color_map.get(str(g_val), _JMP_PALETTE[idx % len(_JMP_PALETTE)]) if has_color else "#2563eb"
+            if x_categories:
+                gx = grp[x_col].astype(str).map({c: i for i, c in enumerate(x_categories)}).to_numpy(dtype=float)
+            else:
+                gx = pd.to_numeric(grp[x_col], errors="coerce").to_numpy(dtype=float) if x_col else np.arange(len(grp), dtype=float)
+            gy = pd.to_numeric(grp[y_col], errors="coerce").to_numpy(dtype=float) if y_col else np.arange(len(grp), dtype=float)
+            fin = np.isfinite(gx) & np.isfinite(gy)
+            gx, gy = gx[fin], gy[fin]
+            if gx.size < 2:
+                continue
+            x_min, x_max = float(np.min(gx)), float(np.max(gx))
+            if x_max <= x_min:
+                continue
+            grid_x = np.linspace(x_min, x_max, 120)
+            bw = max((x_max - x_min) * 0.14, 1e-6)
+            diff = (grid_x[:, None] - gx[None, :]) / bw
+            weights = np.exp(-0.5 * diff * diff)
+            w_sum = np.sum(weights, axis=1)
+            valid_g = w_sum > 1e-12
+            if not np.any(valid_g):
+                continue
+            smooth_y = np.where(valid_g, (weights @ gy) / np.maximum(w_sum, 1e-12), np.nan)
+            ln = ax.plot(grid_x, smooth_y, color=c_hex, linewidth=1.8, zorder=7, antialiased=True, picker=6)[0]
+            self._artist_rows.append((ln, grp.index.to_list(), f"Smoother: {g_val}" if has_color else "Smoother"))
+            if err_mode in ("Std Dev", "Std Err"):
+                resid2 = (gy[None, :] - smooth_y[:, None]) ** 2
+                var_y = np.where(valid_g, np.sum(weights * resid2, axis=1) / np.maximum(w_sum, 1e-12), 0.0)
+                sd_y = np.sqrt(np.maximum(var_y, 0.0))
+                if err_mode == "Std Err":
+                    n_eff = np.maximum(w_sum, 1.0)
+                    sd_y = sd_y / np.sqrt(n_eff)
+                ax.fill_between(grid_x, smooth_y - sd_y, smooth_y + sd_y, color=c_hex, alpha=0.14, zorder=2)
+
+    def _render_line_of_fit_elem(
+        self,
+        ax,
+        sub: pd.DataFrame,
+        x_col: str | None,
+        y_col: str | None,
+        col_col: str | None,
+        color_map: dict[str, str],
+        x_categories: list[str],
+    ) -> None:
+        has_color = bool(col_col and col_col in sub.columns)
+        grp_iter = sub.groupby(sub[col_col].astype(str), sort=False) if has_color else [("Fit", sub)]
+        for idx, (g_val, grp) in enumerate(grp_iter):
+            c_hex = color_map.get(str(g_val), _JMP_PALETTE[idx % len(_JMP_PALETTE)]) if has_color else "#c84b59"
+            if x_categories:
+                gx = grp[x_col].astype(str).map({c: i for i, c in enumerate(x_categories)}).to_numpy(dtype=float)
+            else:
+                gx = pd.to_numeric(grp[x_col], errors="coerce").to_numpy(dtype=float) if x_col else np.arange(len(grp), dtype=float)
+            gy = pd.to_numeric(grp[y_col], errors="coerce").to_numpy(dtype=float) if y_col else np.arange(len(grp), dtype=float)
+            fin = np.isfinite(gx) & np.isfinite(gy)
+            gx, gy = gx[fin], gy[fin]
+            if gx.size < 2 or np.allclose(gx, gx[0]):
+                continue
+            slope, intercept = np.polyfit(gx, gy, 1)
+            xs_fit = np.array([float(np.min(gx)), float(np.max(gx))])
+            ys_fit = slope * xs_fit + intercept
+            ss_res = float(np.sum((gy - (slope * gx + intercept)) ** 2))
+            ss_tot = float(np.sum((gy - np.mean(gy)) ** 2))
+            r2 = 1.0 - ss_res / ss_tot if ss_tot > 1e-12 else 1.0
+            ln = ax.plot(xs_fit, ys_fit, color=c_hex, linewidth=1.6, linestyle="-", zorder=7, picker=6)[0]
+            self._artist_rows.append((ln, grp.index.to_list(), f"Fit ({g_val}): R²={r2:.3f}" if has_color else f"Linear Fit: R²={r2:.3f}"))
 
     # ── Core JMP Rendering Engine ────────────────────────────────────────
     def render_graph(self) -> None:
@@ -1661,7 +2136,7 @@ class JMPGraphBuilderWindow(QMainWindow):
         plt.rcParams["font.sans-serif"] = jmp_fonts + [f for f in cur_fonts if f not in jmp_fonts]
 
         self.figure.clear()
-        self.figure.patch.set_facecolor("#f2f2f4")
+        self.figure.patch.set_facecolor("#ffffff")
         self._artist_rows.clear()
         self._rect_selector = None
         self._hover_annot = None
@@ -1677,6 +2152,8 @@ class JMPGraphBuilderWindow(QMainWindow):
         gy_col = self._zone_values.get("Group Y")
         ov_col = self._zone_values.get("Overlay")
         col_col = self._zone_values.get("Color")
+        wrap_col = self._zone_values.get("Wrap")
+        page_col = self._zone_values.get("Page")
 
         if not y_col and not x_col:
             self.canvas_scroll.setWidgetResizable(True)
@@ -1697,6 +2174,10 @@ class JMPGraphBuilderWindow(QMainWindow):
             return
 
         active_df = self._model.active_dataframe()
+        if page_col and page_col in active_df.columns and hasattr(self, "_cmb_page_value"):
+            page_val = self._cmb_page_value.currentData()
+            if page_val is not None:
+                active_df = active_df.loc[active_df[page_col].astype(str) == str(page_val)]
         if self._local_filter_panel is not None:
             lmask = self._local_filter_panel.compute_mask(active_df)
             active_df = active_df.loc[lmask]
@@ -1712,22 +2193,44 @@ class JMPGraphBuilderWindow(QMainWindow):
             self.canvas.draw_idle()
             return
 
-        title_parts = [p for p in (y_col, x_col) if p]
-        auto_title = " vs. ".join(title_parts) if len(title_parts) == 2 else title_parts[0]
+        disp_parts = [self._display_col(p) for p in (y_col, x_col) if p]
+        auto_title = " vs. ".join(disp_parts) if len(disp_parts) == 2 else disp_parts[0]
         self.lbl_graph_title.setText(self._custom_title if self._custom_title else auto_title)
 
-        gx_vals = list(dict.fromkeys(active_df[gx_col].astype(str).tolist()))[:4] if gx_col and gx_col in active_df.columns else [None]
-        gy_vals = list(dict.fromkeys(active_df[gy_col].astype(str).tolist()))[:4] if gy_col and gy_col in active_df.columns else [None]
-        n_rows_g = len(gy_vals)
-        n_cols_g = len(gx_vals)
+        is_wrap = bool(wrap_col and wrap_col in active_df.columns and not gx_col and not gy_col)
+        wrap_vals: list[str] = []
+        if is_wrap:
+            wrap_vals = list(dict.fromkeys(active_df[wrap_col].fillna("Missing").astype(str).tolist()))[:16]
+            n_wrap = max(1, len(wrap_vals))
+            n_cols_g = min(4, max(1, math.ceil(math.sqrt(n_wrap))))
+            n_rows_g = math.ceil(n_wrap / n_cols_g)
+            gx_vals: list[str | None] = [None] * n_cols_g
+            gy_vals: list[str | None] = [None] * n_rows_g
+        else:
+            gx_vals = list(dict.fromkeys(active_df[gx_col].fillna("Missing").astype(str).tolist()))[:8] if gx_col and gx_col in active_df.columns else [None]
+            gy_vals = list(dict.fromkeys(active_df[gy_col].fillna("Missing").astype(str).tolist()))[:8] if gy_col and gy_col in active_df.columns else [None]
+            n_rows_g = len(gy_vals)
+            n_cols_g = len(gx_vals)
+
         x_categories = self._current_x_categories(active_df)
+        if (
+            not x_categories
+            and not x_col
+            and y_col
+            and "Box Plot" in self._active_elements
+            and len(self._active_elements) == 1
+        ):
+            x_categories = [self._display_col(y_col)]
         n_cats_total = len(x_categories) if x_categories else 1
 
-        # Expand figure & scroll canvas for dense multi-facet grids so every category has >= 8.5pt slot width
+        # Expand figure & scroll canvas for dense or multi-facet grids so panels never squash or overlap
         dpi_val = float(self.figure.get_dpi() or 130.0)
-        if x_categories and (n_cols_g * n_cats_total > 50):
-            fig_w = max(10.0, n_cols_g * max(4.8, n_cats_total * 0.12))
-            fig_h = max(6.2, n_rows_g * 3.6)
+        viewport_w_in = max(4.0, (self.canvas_scroll.viewport().width() - 12) / dpi_val) if hasattr(self, "canvas_scroll") else 8.6
+        min_facet_w = max(4.2, n_cats_total * 0.14) if x_categories else 4.2
+        need_w = max(8.6, n_cols_g * min_facet_w) if (n_cols_g > 1 or (x_categories and n_cats_total > 28)) else 8.6
+        if (x_categories and n_cols_g * n_cats_total > 50) or (n_cols_g > 1 and need_w > viewport_w_in + 0.2):
+            fig_w = max(10.0, need_w)
+            fig_h = max(6.2, n_rows_g * 3.4)
             self.figure.set_size_inches(fig_w, fig_h, forward=True)
             self.canvas_scroll.setWidgetResizable(False)
             self.canvas.setFixedSize(int(round(fig_w * dpi_val)), int(round(fig_h * dpi_val)))
@@ -1736,7 +2239,7 @@ class JMPGraphBuilderWindow(QMainWindow):
             self.canvas.setMinimumSize(0, 0)
             self.canvas.setMaximumSize(16777215, 16777215)
             if n_rows_g > 1 or n_cols_g > 1:
-                self.figure.set_size_inches(max(8.6, n_cols_g * 4.6), max(5.6, n_rows_g * 3.2), forward=True)
+                self.figure.set_size_inches(max(8.6, n_cols_g * 4.4), max(5.6, n_rows_g * 3.1), forward=True)
             else:
                 self.figure.set_size_inches(8.6, 5.6, forward=True)
 
@@ -1763,7 +2266,6 @@ class JMPGraphBuilderWindow(QMainWindow):
                 elif has_pass_fail and cf in {"pass", "ok"}:
                     color_map[v] = "#b5b9f5"
                 elif col_col is None and ov_col is not None:
-                    # Overlay without Color -> crisp JMP blue
                     color_map[v] = "#4a6fd4"
                 else:
                     color_map[v] = _JMP_PALETTE[idx % len(_JMP_PALETTE)]
@@ -1782,38 +2284,39 @@ class JMPGraphBuilderWindow(QMainWindow):
         else:
             self._update_legend_panel(color_source or "", legend_entries, color_source=color_source, active_df=active_df)
 
-        # Determine X label rotation
         orient = self._x_axis_settings.label_orientation
-        rotate_x_vertical = bool(x_categories) and (
-            orient == "Vertical" or (orient == "Automatic" and (len(x_categories) > 18 or n_cols_g > 1))
-        )
-        rotate_x_slanted = bool(x_categories) and (orient == "Slanted")
-
-        # Single-Y spec limits for light cyan #d8fcfc tolerance band
-        y_usl: float | None = None
-        y_lsl: float | None = None
-        if y_col and y_col in self._model.specs_by_col:
-            sp = self._model.specs_by_col[y_col]
-            y_usl = float(sp["USL"]) if sp.get("USL") is not None else None
-            y_lsl = float(sp["LSL"]) if sp.get("LSL") is not None else None
-        elif len(self._model.specs_by_col) == 1:
-            sp = next(iter(self._model.specs_by_col.values()))
-            y_usl = float(sp["USL"]) if sp.get("USL") is not None else None
-            y_lsl = float(sp["LSL"]) if sp.get("LSL") is not None else None
+        x_angle_used = 0.0
+        x_max_chars = 1
+        val_lbl_map = self._x_axis_settings.value_labels
+        y_axis_override_lbl = ""
+        x_axis_override_lbl = ""
+        first_visible_ax = None
 
         for r_i, gy_v in enumerate(gy_vals):
             for c_i, gx_v in enumerate(gx_vals):
                 ax = axes[r_i, c_i]
+                wrap_idx = r_i * n_cols_g + c_i
+                if is_wrap and wrap_idx >= len(wrap_vals):
+                    ax.set_visible(False)
+                    continue
+                if first_visible_ax is None:
+                    first_visible_ax = ax
+
                 ax.set_facecolor("#ffffff")
                 for sp in ax.spines.values():
-                    sp.set_color("#c0c4cc")
-                    sp.set_linewidth(0.75)
+                    sp.set_color("#64748b")
+                    sp.set_linewidth(0.8)
 
                 mask = pd.Series(True, index=active_df.index)
-                if gx_v is not None and gx_col:
-                    mask &= active_df[gx_col].astype(str) == gx_v
-                if gy_v is not None and gy_col:
-                    mask &= active_df[gy_col].astype(str) == gy_v
+                wrap_v: str | None = None
+                if is_wrap:
+                    wrap_v = wrap_vals[wrap_idx]
+                    mask &= active_df[wrap_col].fillna("Missing").astype(str) == wrap_v
+                else:
+                    if gx_v is not None and gx_col:
+                        mask &= active_df[gx_col].fillna("Missing").astype(str) == gx_v
+                    if gy_v is not None and gy_col:
+                        mask &= active_df[gy_col].fillna("Missing").astype(str) == gy_v
                 sub = active_df.loc[mask]
                 if sub.empty:
                     continue
@@ -1824,34 +2327,74 @@ class JMPGraphBuilderWindow(QMainWindow):
                         xv_all = sub[x_col].astype(str).map(cat_idx).to_numpy(dtype=float)
                     else:
                         xv_all = pd.to_numeric(sub[x_col], errors="coerce").to_numpy(dtype=float)
+                elif x_categories:
+                    xv_all = np.zeros(len(sub), dtype=float)
                 else:
                     xv_all = np.arange(len(sub), dtype=float)
 
                 yv_all = pd.to_numeric(sub[y_col], errors="coerce").to_numpy(dtype=float) if y_col and y_col in sub.columns else np.arange(len(sub), dtype=float)
 
                 # Render active JMP elements
-                if "Box Plot" in self._active_elements and x_categories:
-                    groups_x = []
-                    pos_x = []
-                    for xi, cat in enumerate(x_categories):
-                        vals_c = yv_all[(sub[x_col].astype(str).to_numpy() == cat) & np.isfinite(yv_all)]
-                        if vals_c.size:
-                            groups_x.append(vals_c)
-                            pos_x.append(xi)
+                if "Heatmap" in self._active_elements:
+                    self._render_heatmap_elem(ax, sub, x_col, y_col, x_categories, xv_all, yv_all)
+
+                if "Histogram" in self._active_elements:
+                    hist_mode = self._render_histogram_elem(ax, sub, x_col, y_col, col_col, color_map, x_categories, xv_all, yv_all)
+                    if hist_mode == "count_x":
+                        x_axis_override_lbl = "Count"
+                    elif hist_mode == "count_y":
+                        y_axis_override_lbl = "Count"
+
+                if "Bar" in self._active_elements:
+                    bar_mode = self._render_bar_elem(ax, sub, x_col, y_col, col_col, color_map, x_categories, xv_all, yv_all)
+                    if bar_mode == "count_y":
+                        y_axis_override_lbl = "Count"
+
+                if "Box Plot" in self._active_elements and y_col:
+                    n_cats = max(1, len(x_categories))
+                    box_ec = self._custom_color_overrides.get("Data", "#333333")
+                    if x_categories and x_col:
+                        groups_x = []
+                        pos_x = []
+                        for xi, cat in enumerate(x_categories):
+                            vals_c = yv_all[(sub[x_col].astype(str).to_numpy() == cat) & np.isfinite(yv_all)]
+                            if vals_c.size:
+                                groups_x.append(vals_c)
+                                pos_x.append(xi)
+                    elif x_categories and not x_col:
+                        fin_y = yv_all[np.isfinite(yv_all)]
+                        groups_x = [fin_y] if fin_y.size else []
+                        pos_x = [0] if fin_y.size else []
+                    else:
+                        fin = np.isfinite(xv_all) & np.isfinite(yv_all)
+                        groups_x, pos_x = [], []
+                        if np.any(fin):
+                            xf, yf = xv_all[fin], yv_all[fin]
+                            if np.allclose(xf, xf[0]):
+                                groups_x = [yf]
+                                pos_x = [float(xf[0])]
+                            else:
+                                edges = np.linspace(float(np.min(xf)), float(np.max(xf)), 9)
+                                for bi in range(8):
+                                    m = (xf >= edges[bi]) & (xf <= edges[bi + 1] if bi == 7 else xf < edges[bi + 1])
+                                    if np.any(m):
+                                        groups_x.append(yf[m])
+                                        pos_x.append(0.5 * (edges[bi] + edges[bi + 1]))
+                                n_cats = 8
                     if groups_x:
-                        n_cats = len(x_categories)
-                        box_w = min(0.56, max(0.30, 18.0 / max(10, n_cats)))
+                        box_w = min(0.56, max(0.30, 18.0 / max(10, n_cats))) if x_categories else (
+                            max(0.2, (max(pos_x) - min(pos_x)) / max(1, len(pos_x)) * 0.6) if len(pos_x) > 1 else 0.5
+                        )
                         flier_ms = 1.5 if n_cats > 35 else (2.0 if n_cats > 18 else 2.6)
-                        box_ec = self._custom_color_overrides.get("Data", "#333333")
                         ax.boxplot(
                             groups_x,
                             positions=pos_x,
                             widths=box_w,
                             patch_artist=True,
-                            boxprops={"facecolor": "#ffffff", "edgecolor": box_ec, "linewidth": 0.65},
-                            medianprops={"color": "#111111", "linewidth": 1.0},
-                            whiskerprops={"color": box_ec, "linewidth": 0.6},
-                            capprops={"color": box_ec, "linewidth": 0.6},
+                            boxprops={"facecolor": "#ffffff", "edgecolor": box_ec, "linewidth": 0.7},
+                            medianprops={"color": "#111111", "linewidth": 1.05},
+                            whiskerprops={"color": box_ec, "linewidth": 0.65},
+                            capprops={"color": box_ec, "linewidth": 0.65},
                             flierprops={
                                 "marker": "o",
                                 "markersize": flier_ms,
@@ -1863,9 +2406,29 @@ class JMPGraphBuilderWindow(QMainWindow):
                             zorder=3,
                         )
 
+                if "Area" in self._active_elements and y_col:
+                    has_color_col = bool(col_col and col_col in sub.columns)
+                    grp_iter = sub.groupby(sub[col_col].astype(str), sort=False) if has_color_col else [("Area", sub)]
+                    stat_choice = self.cb_summary_stat.currentText()
+                    stat_name = "Mean" if stat_choice == "None" else stat_choice
+                    for idx_a, (g_val, grp) in enumerate(grp_iter):
+                        c_hex = color_map.get(str(g_val), _JMP_PALETTE[idx_a % len(_JMP_PALETTE)]) if has_color_col else "#3b6fd8"
+                        if x_categories and x_col:
+                            xs_a = np.arange(len(x_categories), dtype=float)
+                            ys_a = np.array([self._agg_stat(pd.to_numeric(grp.loc[grp[x_col].astype(str) == c, y_col], errors="coerce").to_numpy(dtype=float), stat_name) for c in x_categories], dtype=float)
+                        else:
+                            gx_a = pd.to_numeric(grp[x_col], errors="coerce").to_numpy(dtype=float) if x_col else np.arange(len(grp), dtype=float)
+                            gy_a = pd.to_numeric(grp[y_col], errors="coerce").to_numpy(dtype=float)
+                            fin = np.isfinite(gx_a) & np.isfinite(gy_a)
+                            ord_a = np.argsort(gx_a[fin])
+                            xs_a, ys_a = gx_a[fin][ord_a], gy_a[fin][ord_a]
+                        fin_y = np.isfinite(ys_a)
+                        if np.any(fin_y):
+                            ax.fill_between(xs_a[fin_y], 0.0, ys_a[fin_y], color=c_hex, alpha=0.25, zorder=2)
+                            ax.plot(xs_a[fin_y], ys_a[fin_y], color=c_hex, linewidth=1.2, zorder=4)
+
                 if "Line" in self._active_elements:
                     if ov_col and ov_col in sub.columns:
-                        # Group by Overlay (e.g. SN); if Color has Pass/Fail, periwinkle Pass + crimson Fail on top
                         grouped_ov = []
                         for ov_val, grp in sub.groupby(sub[ov_col].astype(str), sort=False):
                             c_val = str(grp[color_source].iloc[0]) if color_source else ""
@@ -1880,62 +2443,81 @@ class JMPGraphBuilderWindow(QMainWindow):
 
                         n_lines = len(grouped_ov)
                         for prio, ov_val, c_val, c_hex, grp in grouped_ov:
-                            if x_categories:
+                            if x_categories and x_col:
                                 gx_pts = grp[x_col].astype(str).map({c: i for i, c in enumerate(x_categories)}).to_numpy(dtype=float)
                             else:
                                 gx_pts = pd.to_numeric(grp[x_col], errors="coerce").to_numpy(dtype=float) if x_col else np.arange(len(grp), dtype=float)
                             gy_pts = pd.to_numeric(grp[y_col], errors="coerce").to_numpy(dtype=float) if y_col else np.arange(len(grp), dtype=float)
-                            order = np.argsort(gx_pts)
+                            fin_pt = np.isfinite(gx_pts)
+                            gx_pts, gy_pts = gx_pts[fin_pt], gy_pts[fin_pt]
+                            order = np.argsort(gx_pts, kind="stable")
                             gx_pts, gy_pts = gx_pts[order], gy_pts[order]
                             row_ids = grp.index.to_list()
                             is_sel = bool(has_sel and any(r in sel_rows for r in row_ids))
                             is_fail_line = has_pass_fail and prio > 0
                             if is_fail_line:
-                                base_lw = 1.15
-                                base_alpha = 0.92
-                            elif has_pass_fail:
-                                base_lw = 0.75
-                                base_alpha = 0.72
-                            elif n_lines > 20:
-                                base_lw = 0.75
-                                base_alpha = 0.72
+                                base_lw, base_alpha = 1.15, 0.92
+                            elif has_pass_fail or n_lines > 20:
+                                base_lw, base_alpha = 0.75, 0.72
                             else:
-                                base_lw = 0.95
-                                base_alpha = 0.85
+                                base_lw, base_alpha = 0.95, 0.85
                             lw = 2.1 if is_sel else (0.55 if has_sel else base_lw)
                             alpha = 1.0 if is_sel else (0.14 if has_sel else base_alpha)
                             zord = 12 if is_sel else (5 if prio > 0 else 4)
                             ln = ax.plot(
-                                gx_pts,
-                                gy_pts,
-                                color=c_hex,
-                                linewidth=lw,
-                                alpha=alpha,
-                                zorder=zord,
-                                antialiased=True,
-                                picker=6,
+                                gx_pts, gy_pts, color=c_hex, linewidth=lw, alpha=alpha,
+                                zorder=zord, antialiased=True, picker=6,
                             )[0]
                             lbl_txt = f"Mean({color_source}): {c_val}" if color_source else f"{ov_col}: {ov_val}"
                             self._artist_rows.append((ln, row_ids, lbl_txt))
                     else:
-                        # Mean curve per Color group (or dark-blue Mean curve #365187 over Box Plots)
                         has_color_col = bool(col_col and col_col in sub.columns)
                         grp_iter = sub.groupby(sub[col_col].astype(str), sort=False) if has_color_col else [("Mean", sub)]
                         default_mean_hex = self._custom_color_overrides.get("Mean", "#365187")
+                        stat_choice = self.cb_summary_stat.currentText()
+                        stat_name = "Mean" if stat_choice == "None" else stat_choice
+                        err_mode = self.cb_err_interval.currentText()
+                        interval_style = self.cb_interval_style.currentText()
                         for g_val, grp in grp_iter:
                             c_hex = color_map.get(g_val, default_mean_hex) if has_color_col else default_mean_hex
-                            if x_categories:
-                                means = [pd.to_numeric(grp.loc[grp[x_col].astype(str) == c, y_col], errors="coerce").mean() for c in x_categories]
-                                ln = ax.plot(np.arange(len(x_categories)), means, color=c_hex, linewidth=1.25, zorder=6, antialiased=True, picker=6)[0]
-                                self._artist_rows.append((ln, grp.index.to_list(), f"Mean: {g_val}" if has_color_col else "Mean"))
+                            if x_categories and x_col:
+                                xs_l = np.arange(len(x_categories), dtype=float)
+                                means = []
+                                errs = []
+                                for c in x_categories:
+                                    arr = pd.to_numeric(grp.loc[grp[x_col].astype(str) == c, y_col], errors="coerce").to_numpy(dtype=float) if y_col else np.empty(0)
+                                    means.append(self._agg_stat(arr, stat_name))
+                                    errs.append(self._err_stat(arr, err_mode) if err_mode in ("Std Dev", "Std Err") else 0.0)
+                                means_arr = np.array(means, dtype=float)
+                                errs_arr = np.array(errs, dtype=float)
+                                ln = ax.plot(xs_l, means_arr, color=c_hex, linewidth=1.25, zorder=6, antialiased=True, picker=6)[0]
+                                if err_mode in ("Std Dev", "Std Err") and np.any(errs_arr > 0):
+                                    fin_m = np.isfinite(means_arr)
+                                    if interval_style == "Band":
+                                        ax.fill_between(xs_l[fin_m], means_arr[fin_m] - errs_arr[fin_m], means_arr[fin_m] + errs_arr[fin_m], color=c_hex, alpha=0.16, zorder=2)
+                                    else:
+                                        ax.errorbar(xs_l[fin_m], means_arr[fin_m], yerr=errs_arr[fin_m], fmt="none", ecolor=c_hex, elinewidth=0.9, capsize=2.5, zorder=5)
+                                self._artist_rows.append((ln, grp.index.to_list(), f"{stat_name}: {g_val}" if has_color_col else stat_name))
                             else:
                                 gx_pts = pd.to_numeric(grp[x_col], errors="coerce").to_numpy(dtype=float) if x_col else np.arange(len(grp), dtype=float)
                                 gy_pts = pd.to_numeric(grp[y_col], errors="coerce").to_numpy(dtype=float) if y_col else np.arange(len(grp), dtype=float)
-                                order = np.argsort(gx_pts)
+                                fin_pt = np.isfinite(gx_pts) & np.isfinite(gy_pts)
+                                gx_pts, gy_pts = gx_pts[fin_pt], gy_pts[fin_pt]
+                                order = np.argsort(gx_pts, kind="stable")
                                 ln = ax.plot(gx_pts[order], gy_pts[order], color=c_hex, linewidth=1.25, zorder=6, antialiased=True, picker=6)[0]
-                                self._artist_rows.append((ln, grp.index.to_list(), f"Mean: {g_val}" if has_color_col else "Mean"))
+                                self._artist_rows.append((ln, grp.index.to_list(), f"{stat_name}: {g_val}" if has_color_col else stat_name))
 
-                if "Points" in self._active_elements or ("Line" not in self._active_elements and "Box Plot" not in self._active_elements):
+                if "Smoother" in self._active_elements and y_col:
+                    self._render_smoother_elem(ax, sub, x_col, y_col, col_col, color_map, x_categories)
+
+                if "Line of Fit" in self._active_elements and y_col:
+                    self._render_line_of_fit_elem(ax, sub, x_col, y_col, col_col, color_map, x_categories)
+
+                has_any_primary = bool(
+                    set(self._active_elements)
+                    & {"Line", "Box Plot", "Bar", "Histogram", "Heatmap", "Smoother", "Line of Fit", "Area"}
+                )
+                if "Points" in self._active_elements or not has_any_primary:
                     has_col_or_ov = bool((col_col and col_col in sub.columns) or (ov_col and ov_col in sub.columns))
                     jit_mode = self.cb_jitter.currentText()
                     use_jit = bool(x_categories) and (
@@ -1944,19 +2526,33 @@ class JMPGraphBuilderWindow(QMainWindow):
                     jit = (self.sl_jitter.value() / 100.0) * 0.22 if use_jit else 0.0
                     rng = np.random.default_rng(42)
                     x_jit = xv_all + rng.uniform(-jit, jit, size=len(xv_all)) if jit > 0 else xv_all
-                    pt_cols = [color_map.get(str(v), "#111111") for v in sub[col_col]] if (col_col and col_col in sub.columns) else ["#111111"] * len(sub)
+                    pt_cols = [color_map.get(str(v), "#1f2937") for v in sub[col_col]] if (col_col and col_col in sub.columns) else ["#1f2937"] * len(sub)
                     alphas = np.array([1.0 if (not has_sel or r in sel_rows) else 0.18 for r in sub.index])
-                    sc = ax.scatter(x_jit, yv_all, c=pt_cols, s=7, alpha=alphas, edgecolors="none", zorder=4, picker=True)
+                    sc = ax.scatter(x_jit, yv_all, c=pt_cols, s=8, alpha=alphas, edgecolors="none", zorder=4, picker=True)
                     self._artist_rows.append((sc, sub.index.to_list(), y_col or ""))
 
-                x_angle_used = 0.0
-                x_max_chars = 1
-                self._apply_jmp_axis_settings(ax, self._y_axis_settings, is_y=True)
+                    stat_choice = self.cb_summary_stat.currentText()
+                    if stat_choice != "None" and x_categories and x_col and y_col and "Line" not in self._active_elements:
+                        err_mode = self.cb_err_interval.currentText()
+                        xs_s, ys_s, es_s = [], [], []
+                        for xi, cat in enumerate(x_categories):
+                            arr = yv_all[(sub[x_col].astype(str).to_numpy() == cat) & np.isfinite(yv_all)]
+                            if arr.size:
+                                xs_s.append(xi)
+                                ys_s.append(self._agg_stat(arr, stat_choice))
+                                es_s.append(self._err_stat(arr, err_mode) if err_mode in ("Std Dev", "Std Err") else 0.0)
+                        if xs_s:
+                            ax.scatter(xs_s, ys_s, marker="D", s=26, c="#1d4ed8", edgecolors="#ffffff", linewidths=0.6, zorder=8)
+                            if any(e > 0 for e in es_s):
+                                ax.errorbar(xs_s, ys_s, yerr=es_s, fmt="none", ecolor="#1d4ed8", elinewidth=1.0, capsize=3.0, zorder=7)
+
+                self._apply_jmp_axis_settings(ax, self._y_axis_settings, is_y=True, is_categorical=False)
                 if x_categories:
                     n_cats = len(x_categories)
                     fig_w = float(self.figure.get_figwidth())
                     panel_w_in = (fig_w * 0.86) / max(1, n_cols_g)
-                    x_max_chars = max((len(str(c)) for c in x_categories), default=1)
+                    disp_cats = [val_lbl_map.get(c, c) for c in x_categories]
+                    x_max_chars = max((len(str(c)) for c in disp_cats), default=1)
                     angle, fs = self._compute_label_layout(n_cats, panel_w_in, x_max_chars)
                     if orient == "Vertical":
                         angle = 90.0
@@ -1967,98 +2563,141 @@ class JMPGraphBuilderWindow(QMainWindow):
                     x_angle_used = angle
                     ax.set_xticks(
                         range(n_cats),
-                        x_categories,
+                        disp_cats,
                         rotation=angle,
                         fontsize=fs,
                         ha=("right" if 0 < angle < 90 else "center"),
                     )
+                    self._apply_jmp_axis_settings(ax, self._x_axis_settings, is_y=False, is_categorical=True)
                     if self._x_axis_settings.reverse_order:
                         ax.set_xlim(n_cats - 0.4, -0.6)
                     else:
                         ax.set_xlim(-0.6, n_cats - 0.4)
                 else:
-                    self._apply_jmp_axis_settings(ax, self._x_axis_settings, is_y=False)
+                    self._apply_jmp_axis_settings(ax, self._x_axis_settings, is_y=False, is_categorical=False)
 
-                self._draw_spec_limits_and_labels(ax, x_categories, y_col, n_rows_g, n_cols_g)
+                show_x_ticks = (
+                    (r_i == n_rows_g - 1) or (is_wrap and (r_i + 1) * n_cols_g + c_i >= len(wrap_vals))
+                ) and bool(self._x_axis_settings.major_labels and self._x_axis_settings.show_tick_labels)
+                show_y_ticks = (c_i == 0) and bool(self._y_axis_settings.major_labels and self._y_axis_settings.show_tick_labels)
+                ax.tick_params(axis="x", labelbottom=show_x_ticks)
+                ax.tick_params(axis="y", labelleft=show_y_ticks)
+
+                if y_col and self._model.column_types.get(y_col) == "Numeric" and "Histogram" not in self._active_elements:
+                    self._draw_spec_limits_and_labels(ax, x_categories, y_col, n_rows_g, n_cols_g)
 
                 if "Caption Box (Per Factor)" in self._active_elements:
                     self._draw_caption_box(ax, x_categories, sub, x_col, y_col, n_cols_g)
 
-                x_lbl_text = self._custom_xlabel if self._custom_xlabel else (x_col or "")
-                if r_i == n_rows_g - 1 and x_lbl_text:
+                x_lbl_text = self._custom_xlabel if self._custom_xlabel else (x_axis_override_lbl or (self._display_col(x_col) if x_col else ""))
+                is_bottom_row = (r_i == n_rows_g - 1) or (is_wrap and (r_i + 1) * n_cols_g + c_i >= len(wrap_vals))
+                if is_bottom_row and x_lbl_text:
                     ax.set_xlabel(x_lbl_text, fontsize=9, fontweight="bold", color="#1f2328")
-                if c_i == 0 and self._custom_ylabel:
-                    ax.set_ylabel(self._custom_ylabel, fontsize=9, fontweight="bold", color="#1f2328")
+                y_lbl_text = self._custom_ylabel if self._custom_ylabel else (y_axis_override_lbl or (self._display_col(y_col) if y_col else ""))
+                if c_i == 0 and y_lbl_text:
+                    ax.set_ylabel(y_lbl_text, fontsize=9, fontweight="bold", color="#1f2328")
 
-                # Warm beige #e4e3d8 Group X facet header strip above each column
-                if gx_v is not None and r_i == 0:
-                    ax.add_patch(
-                        Rectangle(
+                # Warm beige #e4e3d8 facet header strip for Wrap or Group X / Group Y
+                panel_w_hdr_in = (float(self.figure.get_figwidth()) * 0.86) / max(1, n_cols_g)
+                max_hdr_chars = max(12, int(panel_w_hdr_in * 10.5))
+                hdr_fs = 8.5 if panel_w_hdr_in >= 3.6 else max(6.8, panel_w_hdr_in * 2.2)
+                if is_wrap and wrap_v is not None:
+                    hdr_rect = Rectangle(
+                        (0.0, 1.0), 1.0, 0.095,
+                        transform=ax.transAxes, clip_on=False,
+                        facecolor="#e4e3d8", edgecolor="#b8bcc4", linewidth=0.8, zorder=10,
+                    )
+                    ax.add_patch(hdr_rect)
+                    hdr_s = str(wrap_v)
+                    if len(hdr_s) > max_hdr_chars:
+                        hdr_s = hdr_s[: max_hdr_chars - 1] + "…"
+                    txt_obj = ax.text(
+                        0.5, 1.047, hdr_s,
+                        transform=ax.transAxes, clip_on=True,
+                        ha="center", va="center", fontsize=hdr_fs, fontweight="bold", color="#1f2328", zorder=11,
+                    )
+                    txt_obj.set_clip_path(hdr_rect)
+                else:
+                    if gx_v is not None and r_i == 0:
+                        hdr_rect = Rectangle(
                             (0.0, 1.0), 1.0, 0.085,
                             transform=ax.transAxes, clip_on=False,
                             facecolor="#e4e3d8", edgecolor="#b8bcc4", linewidth=0.8, zorder=10,
                         )
-                    )
-                    ax.text(
-                        0.5, 1.042, str(gx_v),
-                        transform=ax.transAxes, clip_on=False,
-                        ha="center", va="center", fontsize=8.5, fontweight="bold", color="#1f2328", zorder=11,
-                    )
-
-                # Warm beige #e4e3d8 Group Y rotated facet header strip on the right
-                if gy_v is not None and c_i == n_cols_g - 1:
-                    ax.add_patch(
-                        Rectangle(
-                            (1.0, 0.0), 0.045, 1.0,
-                            transform=ax.transAxes, clip_on=False,
-                            facecolor="#e4e3d8", edgecolor="#b8bcc4", linewidth=0.8, zorder=10,
+                        ax.add_patch(hdr_rect)
+                        hdr_s = str(gx_v)
+                        if len(hdr_s) > max_hdr_chars:
+                            hdr_s = hdr_s[: max_hdr_chars - 1] + "…"
+                        txt_obj = ax.text(
+                            0.5, 1.042, hdr_s,
+                            transform=ax.transAxes, clip_on=True,
+                            ha="center", va="center", fontsize=hdr_fs, fontweight="bold", color="#1f2328", zorder=11,
                         )
-                    )
-                    ax.text(
-                        1.022, 0.5, str(gy_v),
-                        transform=ax.transAxes, clip_on=False,
-                        ha="center", va="center", rotation=-90, fontsize=8.5, fontweight="bold", color="#1f2328", zorder=11,
-                    )
+                        txt_obj.set_clip_path(hdr_rect)
 
-        # Top spanning Group X column name strip & right spanning Group Y column name strip
-        if gx_col and gx_vals[0] is not None:
+                    if gy_v is not None and c_i == n_cols_g - 1:
+                        ax.add_patch(
+                            Rectangle(
+                                (1.0, 0.0), 0.045, 1.0,
+                                transform=ax.transAxes, clip_on=False,
+                                facecolor="#e4e3d8", edgecolor="#b8bcc4", linewidth=0.8, zorder=10,
+                            )
+                        )
+                        ax.text(
+                            1.022, 0.5, str(gy_v),
+                            transform=ax.transAxes, clip_on=False,
+                            ha="center", va="center", rotation=-90, fontsize=8.5, fontweight="bold", color="#1f2328", zorder=11,
+                        )
+
+        # Top spanning Group X / Wrap column name strip & right spanning Group Y column name strip
+        if is_wrap and wrap_col:
             left_x0 = axes[0, 0].get_position().x0
             right_x1 = axes[0, -1].get_position().x1
-            top_y = 0.945 if not rotate_x_vertical else 0.945
             self.figure.text(
-                (left_x0 + right_x1) / 2.0, 0.975, gx_col,
+                (left_x0 + right_x1) / 2.0, 0.978, self._display_col(wrap_col),
                 ha="center", va="center", fontsize=9, fontweight="bold", color="#1f2328",
             )
-        if gy_col and gy_vals[0] is not None:
-            self.figure.text(
-                0.982, 0.52, gy_col,
-                ha="center", va="center", rotation=-90, fontsize=9, fontweight="bold", color="#1f2328",
-            )
+        else:
+            if gx_col and gx_vals[0] is not None:
+                left_x0 = axes[0, 0].get_position().x0
+                right_x1 = axes[0, -1].get_position().x1
+                self.figure.text(
+                    (left_x0 + right_x1) / 2.0, 0.975, self._display_col(gx_col),
+                    ha="center", va="center", fontsize=9, fontweight="bold", color="#1f2328",
+                )
+            if gy_col and gy_vals[0] is not None:
+                self.figure.text(
+                    0.982, 0.52, self._display_col(gy_col),
+                    ha="center", va="center", rotation=-90, fontsize=9, fontweight="bold", color="#1f2328",
+                )
 
-        left_m = 0.085 if self._custom_ylabel else 0.065
-        top_m = 0.90 if (gx_col and gx_vals[0] is not None) else 0.975
-        right_m = 0.935 if (gy_col and gy_vals[0] is not None) else 0.99
+        left_m = 0.088 if (y_lbl_text or self._custom_ylabel) else 0.065
+        has_top_header = is_wrap or bool(gx_col and gx_vals[0] is not None)
+        top_m = 0.895 if has_top_header else 0.97
+        right_m = 0.935 if (not is_wrap and gy_col and gy_vals[0] is not None) else 0.985
         fig_h_in = float(self.figure.get_figheight())
         if x_categories:
-            lbl_need_in = max(0.55, (x_max_chars * 0.062) * math.sin(math.radians(x_angle_used)) + 0.42)
-            bot_m = max(0.085, min(0.32, lbl_need_in / max(3.5, fig_h_in)))
+            lbl_need_in = max(0.55, (x_max_chars * 0.062) * math.sin(math.radians(x_angle_used)) + 0.44)
+            bot_m = max(0.09, min(0.32, lbl_need_in / max(3.5, fig_h_in)))
         else:
-            bot_m = 0.09
-        hspace_m = 0.11 if n_rows_g > 1 else 0.08
-        wspace_m = 0.075 if n_cols_g > 1 else 0.06
+            bot_m = 0.10
+        hspace_m = 0.22 if is_wrap and n_rows_g > 1 else (0.11 if n_rows_g > 1 else 0.08)
+        wspace_m = 0.085 if n_cols_g > 1 else 0.06
         self.figure.subplots_adjust(left=left_m, right=right_m, top=top_m, bottom=bot_m, wspace=wspace_m, hspace=hspace_m)
 
-        # Hover tooltip annotation
-        self._hover_annot = axes[0, 0].annotate(
+        anchor_ax = first_visible_ax or axes[0, 0]
+        self._hover_annot = anchor_ax.annotate(
             "", xy=(0, 0), xytext=(12, 12), textcoords="offset points",
             bbox=dict(boxstyle="round,pad=0.3", fc="#ffffff", ec="#cbd5e1", lw=0.9),
             fontsize=8.5, color="#1f2328", zorder=20,
         )
         self._hover_annot.set_visible(False)
 
-        # RectangleSelector for Brush / Selection / Magnifier
+        # Preserve axis limits because RectangleSelector adds a (0,0)-(1,1) patch that otherwise stretches dataLim
+        saved_xlim = anchor_ax.get_xlim()
+        saved_ylim = anchor_ax.get_ylim()
         self._rect_selector = RectangleSelector(
-            axes[0, 0],
+            anchor_ax,
             self._on_rect_selected,
             useblit=False,
             button=[1],
@@ -2067,6 +2706,8 @@ class JMPGraphBuilderWindow(QMainWindow):
             spancoords="pixels",
             interactive=False,
         )
+        anchor_ax.set_xlim(saved_xlim)
+        anchor_ax.set_ylim(saved_ylim)
         self._rect_selector.set_active(self._tool_mode in ("Brush", "Selection", "Magnifier"))
         self.canvas.draw_idle()
 

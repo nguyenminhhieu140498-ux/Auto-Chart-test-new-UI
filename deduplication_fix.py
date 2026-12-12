@@ -35,11 +35,12 @@ def deduplicate_units(data: pd.DataFrame, key_column: str, mode: str = "Keep las
     elif isinstance(fail_mask, pd.Series):
         if len(fail_mask) != row_count:
             raise ValueError(f"Fail mask has {len(fail_mask)} rows but input data has {row_count} rows.")
-        failures = fail_mask.to_numpy(dtype=bool)
+        failures = fail_mask.fillna(False).to_numpy(dtype=bool)
     else:
-        failures = np.asarray(fail_mask, dtype=bool)
-        if failures.ndim != 1 or len(failures) != row_count:
-            raise ValueError(f"Fail mask must contain exactly {row_count} values; got {len(failures)}.")
+        mask_arr = np.asarray(fail_mask, dtype=object)
+        if mask_arr.ndim != 1 or len(mask_arr) != row_count:
+            raise ValueError(f"Fail mask must contain exactly {row_count} values; got {len(mask_arr)}.")
+        failures = pd.Series(mask_arr).fillna(False).to_numpy(dtype=bool)
 
     normalized = data[key_column].map(_normalize_unit_key).to_numpy()
     grouped_positions: dict[str, list[int]] = {}

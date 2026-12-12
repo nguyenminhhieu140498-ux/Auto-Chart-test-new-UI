@@ -651,3 +651,165 @@ def make_element_icon(elem_name: str, size: int = 24) -> QIcon:
 
     p.end()
     return QIcon(pm)
+
+
+def make_datatable_toolbar_icon(action_name: str, size: int = 24) -> QIcon:
+    """Return a crisp 24x24 JMP Data Table toolbar icon drawn with QPainter."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.scale(size / 24.0, size / 24.0)
+
+    stroke = QColor("#1e3a5f")
+    blue = QColor("#2563eb")
+    slate = QColor("#475569")
+    green = QColor("#16a34a")
+    red = QColor("#dc2626")
+    amber = QColor("#d97706")
+
+    if action_name == "Stack":
+        # Three stacked sheets / columns converging into a vertical stack
+        p.setPen(QPen(stroke, 1.1))
+        for idx, (y, fill) in enumerate(
+            [(3.5, "#dbeafe"), (7.5, "#93c5fd"), (11.5, "#3b82f6")]
+        ):
+            p.setBrush(QColor(fill))
+            p.drawRoundedRect(QRectF(3.0, y, 13.0, 4.2), 1.0, 1.0)
+        # Downward stack arrow on the right
+        p.setPen(QPen(stroke, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(19.0, 5.0), QPointF(19.0, 18.0))
+        p.setBrush(stroke)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(19.0, 20.5), QPointF(15.8, 16.0), QPointF(22.2, 16.0)]))
+
+    elif action_name == "Data Filter":
+        # Classic JMP funnel
+        p.setBrush(_blue_gradient(3.5, 4.0, 20.5, 20.0))
+        p.setPen(QPen(stroke, 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        funnel = QPolygonF(
+            [
+                QPointF(3.5, 4.5),
+                QPointF(20.5, 4.5),
+                QPointF(14.0, 12.2),
+                QPointF(14.0, 19.5),
+                QPointF(10.0, 17.5),
+                QPointF(10.0, 12.2),
+            ]
+        )
+        p.drawPolygon(funnel)
+
+    elif action_name == "Tabulate":
+        # Pivot table with blue header, row band, and cells
+        p.setBrush(QColor("#ffffff"))
+        p.setPen(QPen(stroke, 1.2))
+        p.drawRoundedRect(QRectF(3.0, 3.5, 18.0, 17.0), 1.5, 1.5)
+        p.setBrush(_blue_gradient(3.0, 3.5, 21.0, 8.0))
+        p.drawRect(QRectF(3.0, 3.5, 18.0, 4.5))
+        p.setBrush(QColor("#dbeafe"))
+        p.drawRect(QRectF(3.0, 8.0, 5.2, 12.5))
+        p.setPen(QPen(QColor("#94a3b8"), 0.9))
+        p.drawLine(QPointF(8.2, 8.0), QPointF(8.2, 20.5))
+        p.drawLine(QPointF(14.6, 8.0), QPointF(14.6, 20.5))
+        p.drawLine(QPointF(3.0, 12.2), QPointF(21.0, 12.2))
+        p.drawLine(QPointF(3.0, 16.4), QPointF(21.0, 16.4))
+
+    elif action_name == "Graph Builder":
+        # L-axes with points and smooth curve
+        _draw_l_axes(p)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(blue, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        path = QPainterPath()
+        path.moveTo(5.0, 17.2)
+        path.cubicTo(9.0, 8.5, 14.0, 15.0, 19.5, 5.5)
+        p.drawPath(path)
+        p.setBrush(QColor("#f97316"))
+        p.setPen(QPen(stroke, 0.7))
+        for x, y in [(6.0, 15.5), (10.5, 10.5), (14.5, 13.0), (18.5, 7.0)]:
+            p.drawEllipse(QRectF(x - 1.5, y - 1.5, 3.0, 3.0))
+
+    elif action_name == "Spec Limits":
+        # USL / LSL dashed lines with center nominal and data points
+        _draw_l_axes(p)
+        p.setPen(QPen(red, 1.3, Qt.PenStyle.DashLine))
+        p.drawLine(QPointF(4.8, 6.2), QPointF(20.5, 6.2))
+        p.drawLine(QPointF(4.8, 17.5), QPointF(20.5, 17.5))
+        p.setPen(QPen(green, 1.2))
+        p.drawLine(QPointF(4.8, 11.8), QPointF(20.5, 11.8))
+        p.setBrush(blue)
+        p.setPen(QPen(stroke, 0.6))
+        for x, y in [(7.0, 13.2), (10.5, 9.8), (14.0, 12.4), (17.8, 5.0)]:
+            if y < 6.2:
+                p.setBrush(red)
+            else:
+                p.setBrush(blue)
+            p.drawEllipse(QRectF(x - 1.4, y - 1.4, 2.8, 2.8))
+
+    elif action_name == "TopSub vs FATP":
+        # Two side-by-side comparison columns + <-> arrow
+        p.setPen(QPen(stroke, 1.1))
+        p.setBrush(_blue_gradient(3.0, 6.0, 9.5, 19.5))
+        p.drawRoundedRect(QRectF(3.0, 7.5, 6.2, 12.0), 1.2, 1.2)
+        grad_orange = QLinearGradient(14.8, 5.5, 21.0, 19.5)
+        grad_orange.setColorAt(0.0, QColor("#fed7aa"))
+        grad_orange.setColorAt(1.0, QColor("#ea580c"))
+        p.setBrush(grad_orange)
+        p.drawRoundedRect(QRectF(14.8, 5.5, 6.2, 14.0), 1.2, 1.2)
+        # Double-headed comparison arrow
+        p.setPen(QPen(stroke, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(9.8, 12.0), QPointF(14.2, 12.0))
+        p.drawLine(QPointF(11.0, 10.3), QPointF(9.5, 12.0))
+        p.drawLine(QPointF(11.0, 13.7), QPointF(9.5, 12.0))
+        p.drawLine(QPointF(13.0, 10.3), QPointF(14.5, 12.0))
+        p.drawLine(QPointF(13.0, 13.7), QPointF(14.5, 12.0))
+
+    elif action_name == "Flatness 2D/3D":
+        # 3x3 thermal contour grid
+        palette = [
+            ["#2563eb", "#38bdf8", "#4ade80"],
+            ["#38bdf8", "#facc15", "#fb923c"],
+            ["#4ade80", "#fb923c", "#ef4444"],
+        ]
+        p.setPen(QPen(QColor("#ffffff"), 0.7))
+        for r in range(3):
+            for c in range(3):
+                p.setBrush(QColor(palette[r][c]))
+                p.drawRect(QRectF(3.5 + c * 5.6, 3.5 + r * 5.6, 5.4, 5.4))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(stroke, 1.2))
+        p.drawRoundedRect(QRectF(3.3, 3.3, 17.2, 17.2), 1.2, 1.2)
+
+    elif action_name == "Export":
+        # Sheet with export arrow
+        p.setBrush(QColor("#ffffff"))
+        p.setPen(QPen(stroke, 1.2))
+        p.drawRoundedRect(QRectF(3.5, 3.5, 13.0, 17.0), 1.5, 1.5)
+        p.setPen(QPen(QColor("#94a3b8"), 1.0))
+        p.drawLine(QPointF(6.0, 8.0), QPointF(13.5, 8.0))
+        p.drawLine(QPointF(6.0, 11.5), QPointF(13.5, 11.5))
+        p.drawLine(QPointF(6.0, 15.0), QPointF(11.0, 15.0))
+        # Export arrow
+        p.setPen(QPen(green, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(12.5, 13.5), QPointF(20.5, 13.5))
+        p.setBrush(green)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(21.8, 13.5), QPointF(17.5, 10.2), QPointF(17.5, 16.8)]))
+
+    elif action_name == "Theme":
+        # Contrast sun/moon circle
+        p.setBrush(QColor("#fef3c7"))
+        p.setPen(QPen(slate, 1.3))
+        p.drawEllipse(QRectF(3.5, 3.5, 17.0, 17.0))
+        p.setBrush(QColor("#1e293b"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPie(QRectF(3.8, 3.8, 16.4, 16.4), 90 * 16, 180 * 16)
+        p.setBrush(amber)
+        p.drawEllipse(QRectF(12.5, 9.5, 4.0, 4.0))
+
+    else:
+        p.setBrush(_blue_gradient(4.0, 4.0, 20.0, 20.0))
+        p.setPen(QPen(stroke, 1.2))
+        p.drawRoundedRect(QRectF(4.0, 4.0, 16.0, 16.0), 2.5, 2.5)
+
+    p.end()
+    return QIcon(pm)

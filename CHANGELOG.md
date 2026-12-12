@@ -3,6 +3,16 @@
 All notable changes to **Auto Chart - test new UI** are documented here.
 Each update increments `APP_VERSION` in `version.py` and tags the release (`vX.Y.Z`).
 
+## v2.8.0 — 2026-12-12
+### Graph Builder Polish, Multi-Spec Labels, Data Table Toolbar & Nested Tabulate
+- **Non-Overlapping Adaptive X Ticks:** Automatically strides and sizes X-axis tick labels so dense factor axes stay legible without overlap.
+- **Multi-Spec Per-Segment Reference Labels:** Renders per-segment `USL`, `LSL`, and `Nominal` labels cleanly across multi-spec plots.
+- **Caption Box `"Mean"` Inside Plot Frame:** Places the Caption Box `"Mean"` summary inside the plot frame for a tighter, authentic JMP layout.
+- **Double-Click Inline Title Rename:** Supports double-clicking chart and axis titles to edit/rename them inline directly on the canvas.
+- **Crisp JMP Box Plots with Small Adaptive Outliers:** Refined JMP Box Plot rendering with crisp edges and small adaptive outlier markers.
+- **Prominent 24×24 Icon+Text Data Table Toolbar (`jmp_data_table.py`):** Upgraded the Data Table toolbar with larger 24×24 icons and text labels for key actions.
+- **Nested Multi-Level `Tabulate` Pivot Table (`jmp_tabulate.py`):** Added multi-level nested grouping with merged headers and an `All` total summary row.
+
 ## v2.7.0 — 2026-12-12
 ### Spec Limits Excel Paste/Filter, Tabulate, Local Filter Search & Tool Cursors
 - **Upgraded `SpecLimitsDialog` (`jmp_data_table.py`):** Added `Ctrl/Cmd+C` copy and `Ctrl/Cmd+V` rectangular multi-cell paste (Excel TSV or internal cells), plus an Excel-style header filter bar (`Search` box, `All / Missing Spec / Has Spec` filter, and `Apply to Filtered` quick action).

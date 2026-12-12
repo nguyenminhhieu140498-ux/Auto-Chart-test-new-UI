@@ -1,20 +1,20 @@
-# Auto Chart - test new UI (v2.7.0)
+# Auto Chart - test new UI (v2.8.0)
 
 Cross-platform desktop application (**Windows** and **macOS**) featuring a **JMP-style Multi-Window Workspace** for cosmetic measurement analysis, unit-to-vendor mapping, Build Matrix bridging, interactive Data Table & Stack transformations, Tabulate summary tables, Drag & Drop Graph Builder, Top Sub vs FATP fleet comparison, BC/TC 2D & 3D Scan Flatness Heatmap visualization, and WYSIWYG Excel / PDF / PPTX report exports.
 
-## JMP-Style Multi-Window Workflow (v2.7.0)
+## JMP-Style Multi-Window Workflow (v2.8.0)
 
 1. **Unit Mapping Launcher (`jmp_launcher.py`):**
    - Clean, spacious entry workspace with full SN + Build Matrix Config mapping (PE Format & Insight Raw header dialog, exact & fuzzy match, unit deduplication, color-coded status bar, and automatic spec extraction from raw sheet limit rows).
    - Primary **"Open Data Table (JMP)"** button launches the interactive Data Table, alongside quick-launch buttons for **Top Sub vs FATP**, **Flatness Heatmap (2D/3D)**, **Classic Mode** (`AutoChartingWindow`), Light/Dark theme toggle, and EN/ZH/VI language switcher.
 2. **JMP Data Table (`jmp_data_table.py`):**
-   - Virtualized `QTableView` (20k+ rows) with left sidebar (`Table Info`, `Columns` with Numeric/Character type icons, live `Rows` summary), inline `Data Filter`, upgraded `Spec Limits` editor (`Ctrl/Cmd+C` / `Ctrl/Cmd+V` rectangular multi-cell paste, Excel-style header search/filter bar, and `Apply to Filtered`), **Tabulate** launcher, Save/Don't Save/Cancel close prompt, right-click row exclusion/selection, and 2-way selection sync with Graph Builder.
+   - Virtualized `QTableView` (20k+ rows) with a prominent **24×24 icon+text Data Table toolbar**, left sidebar (`Table Info`, `Columns` with Numeric/Character type icons, live `Rows` summary), inline `Data Filter`, upgraded `Spec Limits` editor (`Ctrl/Cmd+C` / `Ctrl/Cmd+V` rectangular multi-cell paste, Excel-style header search/filter bar, and `Apply to Filtered`), **Tabulate** launcher, Save/Don't Save/Cancel close prompt, right-click row exclusion/selection, and 2-way selection sync with Graph Builder.
 3. **Stack Dialog (`jmp_stack_dialog.py`):**
    - JMP-style **Stack** dialog (`Tables -> Stack`) to stack multiple measurement columns into `(Label, Data)` with `Stack By Row`, `Eliminate missing rows`, `Move Columns` (`To First` / `To Last`), and `Non-stacked columns` (`Keep All` / `Drop All` / `Select`) while preserving per-column spec limits.
 4. **Drag & Drop Graph Builder (`jmp_graph_builder.py`, `jmp_icons.py`, `jmp_local_filter.py` & `jmp_axis_dialog.py`) & Tabulate (`jmp_tabulate.py`):**
    - Exact JMP Graph Builder layout (`▾ Graph Builder`, `Undo`, `Start Over`, `Done`, 16 element icon toggles, left `Columns` + element properties, `Group X`/`Wrap`/`Overlay`/`Y`/`Group Y`/`Color`/`Size`/`Interval`/`Map Shape`/`X`/`Freq`/`Page` drop zones, and right-side Legend).
    - **JMP Top-Right Toolbar & Custom Tool Cursors:** Includes `Reset View`, `Selection` (with clipboard copy), `Grabber` (pan/zoom), `Show Data Table` (raises source Data Table), custom `QCursor` per active tool, and **Local Data Filter** with live per-card value search and AND/OR multi-column filtering.
-   - **Publication-Grade JMP Rendering:** Crisp JMP typography & non-overlapping X labels, exact Box Plot / Points / Line / Line+Box Plot styling, Group X/Y faceted beige headers, drag-out-to-delete variable pills, direct axis drag pan/zoom + double-click **Axis Settings** (`Scale`, `Tick/Bin Increment`, `Axis Label Row`, `Reference Lines` & shaded `Allow Ranges` Spec Zones, live `Preview`), hover tooltip, 2-way canvas brush/click selection sync, **Done** presentation mode, and `PNG / PDF / PPTX / Excel` export.
+   - **Publication-Grade JMP Rendering & Tabulate:** Non-overlapping adaptive X ticks, multi-spec per-segment `USL`/`LSL`/`Nominal` labels, Caption Box `"Mean"` rendered inside the plot frame, double-click inline rename for chart/axis titles, crisp JMP Box Plots with small adaptive outliers, Group X/Y faceted beige headers, drag-out-to-delete variable pills, direct axis drag pan/zoom + double-click **Axis Settings** (`Scale`, `Tick/Bin Increment`, `Axis Label Row`, `Reference Lines` & shaded `Allow Ranges` Spec Zones, live `Preview`), hover tooltip, 2-way canvas brush/click selection sync, **Done** presentation mode, nested multi-level **Tabulate** pivot table with merged headers & `All` total row, and `PNG / PDF / PPTX / Excel` export.
 5. **Top Sub vs FATP & Flatness Heatmap Integration:**
    - **Top Sub vs FATP** includes an **"Open in JMP Table / Graph Builder"** toolbar button to send paired TopSub + FATP data and specs directly into the JMP Data Table & Graph Builder workflow.
 

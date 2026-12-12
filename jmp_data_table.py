@@ -15,6 +15,7 @@ from PySide6.QtCore import (
     QItemSelectionRange,
     QModelIndex,
     QObject,
+    QSize,
     Qt,
 )
 from PySide6.QtGui import QAction, QBrush, QCloseEvent, QColor, QFont, QIcon, QKeySequence, QShortcut
@@ -50,6 +51,7 @@ from PySide6.QtWidgets import (
 )
 
 from i18n import DEFAULT_LANGUAGE
+from jmp_icons import make_datatable_toolbar_icon
 from jmp_models import JMPDataTableModel, _extract_spec_bounds
 from jmp_stack_dialog import JMPStackDialog, make_column_type_icon
 from ui_shared import (
@@ -594,14 +596,23 @@ class JMPDataTableWindow(QMainWindow):
     def _build_toolbar(self) -> None:
         tb = QToolBar("JMP Tools", self)
         tb.setMovable(False)
+        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        tb.setIconSize(QSize(24, 24))
+        tb.setMinimumHeight(54)
+        tb.setStyleSheet(
+            "QToolBar { spacing: 4px; padding: 3px 6px; border-bottom: 1px solid #cbd5e1; }"
+            "QToolBar QToolButton { padding: 4px 10px; border: 1px solid transparent; border-radius: 4px; font-size: 11px; }"
+            "QToolBar QToolButton:hover { background: rgba(37, 99, 235, 0.10); border: 1px solid rgba(37, 99, 235, 0.35); }"
+            "QToolBar QToolButton:checked { background: rgba(37, 99, 235, 0.16); border: 1px solid #2563eb; }"
+        )
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
 
-        self.act_stack = QAction("Stack", self)
+        self.act_stack = QAction(make_datatable_toolbar_icon("Stack", 24), "Stack", self)
         self.act_stack.setToolTip("Stack measurement columns into Label + Data (JMP Stack)")
         self.act_stack.triggered.connect(self._on_open_stack)
         tb.addAction(self.act_stack)
 
-        self.act_filter = QAction("Data Filter", self)
+        self.act_filter = QAction(make_datatable_toolbar_icon("Data Filter", 24), "Data Filter", self)
         self.act_filter.setCheckable(True)
         self.act_filter.setToolTip("Toggle inline Data Filter bar")
         self.act_filter.toggled.connect(self._on_toggle_filter_bar)
@@ -609,36 +620,36 @@ class JMPDataTableWindow(QMainWindow):
 
         tb.addSeparator()
 
-        self.act_graph_builder = QAction("Graph Builder", self)
+        self.act_graph_builder = QAction(make_datatable_toolbar_icon("Graph Builder", 24), "Graph Builder", self)
         self.act_graph_builder.setToolTip("Open JMP Drag & Drop Graph Builder")
         self.act_graph_builder.triggered.connect(self._on_open_graph_builder)
         tb.addAction(self.act_graph_builder)
 
-        self.act_tabulate = QAction("Tabulate", self)
+        self.act_tabulate = QAction(make_datatable_toolbar_icon("Tabulate", 24), "Tabulate", self)
         self.act_tabulate.setToolTip("Open JMP Tabulate summary table builder")
         self.act_tabulate.triggered.connect(self._on_open_tabulate)
         tb.addAction(self.act_tabulate)
 
-        self.act_spec_limits = QAction("Spec Limits", self)
+        self.act_spec_limits = QAction(make_datatable_toolbar_icon("Spec Limits", 24), "Spec Limits", self)
         self.act_spec_limits.setToolTip("View and edit USL / Target / LSL spec limits")
         self.act_spec_limits.triggered.connect(self._on_open_spec_limits)
         tb.addAction(self.act_spec_limits)
 
         tb.addSeparator()
 
-        self.act_topsub = QAction("TopSub vs FATP", self)
+        self.act_topsub = QAction(make_datatable_toolbar_icon("TopSub vs FATP", 24), "TopSub vs FATP", self)
         self.act_topsub.setToolTip("Open TopSub vs FATP Comparison Window")
         self.act_topsub.triggered.connect(self._on_open_topsub)
         tb.addAction(self.act_topsub)
 
-        self.act_flatness = QAction("Flatness 2D/3D", self)
+        self.act_flatness = QAction(make_datatable_toolbar_icon("Flatness 2D/3D", 24), "Flatness 2D/3D", self)
         self.act_flatness.setToolTip("Open Flatness 2D/3D Heatmap Window")
         self.act_flatness.triggered.connect(self._on_open_flatness)
         tb.addAction(self.act_flatness)
 
         tb.addSeparator()
 
-        self.act_export = QAction("Export Excel/CSV", self)
+        self.act_export = QAction(make_datatable_toolbar_icon("Export", 24), "Export Excel/CSV", self)
         self.act_export.setToolTip("Export active table rows to Excel (.xlsx) or CSV (.csv)")
         self.act_export.triggered.connect(self._on_export)
         tb.addAction(self.act_export)
@@ -651,6 +662,9 @@ class JMPDataTableWindow(QMainWindow):
         tb.addWidget(spacer)
 
         self.btn_theme = QToolButton(self)
+        self.btn_theme.setIcon(make_datatable_toolbar_icon("Theme", 24))
+        self.btn_theme.setIconSize(QSize(24, 24))
+        self.btn_theme.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self._update_theme_button_text()
         self.btn_theme.clicked.connect(self._on_toggle_theme)
         tb.addWidget(self.btn_theme)

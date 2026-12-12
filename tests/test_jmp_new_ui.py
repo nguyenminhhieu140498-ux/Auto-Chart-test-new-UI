@@ -648,3 +648,131 @@ def test_v27_tabulate_window_vendor_commonality_preset(qapp):
     assert win.result_table.rowCount() >= 2
     assert win.result_table.columnCount() >= 4
     win.close()
+
+
+def test_v28_faceted_xtick_stride_multispec_caption_and_inline_rename(qapp):
+    # 70 distinct X categories across 2x2 Group X x Group Y facets + 2 distinct spec levels
+    n_cats = 70
+    cats = [f"L{i:02d}" for i in range(n_cats)]
+    rows = []
+    specs: dict[str, dict[str, float | None]] = {}
+    for i, cat in enumerate(cats):
+        usl = 0.20 if i < 35 else 0.30
+        specs[cat] = {"LSL": 0.02, "Target": 0.10, "USL": usl}
+        for gx in ("CFG1", "CFG2"):
+            for gy in ("VendorA", "VendorB"):
+                val = 0.10 + 0.02 * ((i + (0 if gx == "CFG1" else 1)) % 5)
+                rows.append({"SN": f"{gx}_{gy}_01", "Config": gx, "Vendor": gy, "Label": cat, "Data": val})
+
+    df = pd.DataFrame(rows)
+    model = JMPDataTableModel(df=df, name="Dense70", specs_by_col=specs, sn_column="SN")
+    gb = JMPGraphBuilderWindow(model)
+    gb.show()
+    gb.resize(1200, 760)
+    gb.set_zones({"X": "Label", "Y": "Data", "Group X": "Config", "Group Y": "Vendor", "Overlay": "SN"})
+    gb.set_active_elements(["Line", "Caption Box (Per Factor)"])
+    gb.render_graph()
+    qapp.processEvents()
+
+    assert len(gb.figure.axes) == 4
+    axes_with_ticks = 0
+    for ax in gb.figure.axes:
+        non_empty_ticks = [t.get_text() for t in ax.get_xticklabels() if t.get_text().strip()]
+        assert len(non_empty_ticks) < 70
+        if non_empty_ticks:
+            axes_with_ticks += 1
+    assert axes_with_ticks >= 2
+
+    # Multi-spec contiguous segment labeling: both distinct USL values appear in axes text
+    all_texts = [t for ax in gb.figure.axes for t in ax.texts]
+    all_text_strs = [t.get_text() for t in all_texts]
+    assert any("USL (0.2)" in s or "USL (0.20)" in s for s in all_text_strs)
+    assert any("USL (0.3)" in s or "USL (0.30)" in s for s in all_text_strs)
+
+    # Caption Box "Mean" label stays inside [0, 1] axes fraction (x <= 1.0)
+    mean_texts = [t for t in all_texts if t.get_text().strip() == "Mean"]
+    assert mean_texts
+    for mt in mean_texts:
+        x_pos, _ = mt.get_position()
+        assert 0.0 <= x_pos <= 1.0
+
+    # Inline rename: set_custom_title, set_custom_xlabel, set_custom_ylabel
+    gb.set_custom_title("Custom v2.8 Title")
+    gb.set_custom_xlabel("Custom X Label")
+    gb.set_custom_ylabel("Custom Y Label")
+    qapp.processEvents()
+    assert gb.lbl_graph_title.text() == "Custom v2.8 Title"
+    assert any(ax.get_xlabel() == "Custom X Label" for ax in gb.figure.axes)
+    assert any(ax.get_ylabel() == "Custom Y Label" for ax in gb.figure.axes)
+
+    gb.close()
+
+
+def test_v28_crisp_boxplot_adaptive_outliers(qapp):
+    rng = np.random.default_rng(42)
+    cats = [f"P{i:02d}" for i in range(45)]
+    rows = []
+    for cat in cats:
+        for k in range(12):
+            val = float(rng.normal(0.10, 0.02))
+            if k == 0:
+                val = 0.25  # explicit outlier
+            rows.append({"SN": f"U{k:02d}", "Label": cat, "Data": val})
+
+    df = pd.DataFrame(rows)
+    model = JMPDataTableModel(df=df, name="Box45", sn_column="SN")
+    gb = JMPGraphBuilderWindow(model)
+    gb.show()
+    gb.set_zones({"X": "Label", "Y": "Data"})
+    gb.set_active_elements(["Box Plot"])
+    gb.render_graph()
+    qapp.processEvents()
+
+    ax = gb.figure.axes[0]
+    outlier_lines = [ln for ln in ax.lines if ln.get_marker() == "o" and ln.get_linestyle() == "None"]
+    assert outlier_lines
+    assert all(ln.get_markersize() <= 2.0 for ln in outlier_lines)
+    gb.close()
+
+
+def test_v28_data_table_toolbar_and_nested_tabulate(qapp):
+    from PySide6.QtCore import QSize, Qt
+    from PySide6.QtWidgets import QToolBar
+    from jmp_icons import make_datatable_toolbar_icon
+    from jmp_tabulate import JMPTabulateWindow
+
+    model = JMPDataTableModel(df=_sample_df(), name="Wide", specs_by_col=_sample_specs(), sn_column="SN")
+
+    # 1. Data Table toolbar uses ToolButtonTextUnderIcon and 24x24 make_datatable_toolbar_icon icons
+    dt_win = JMPDataTableWindow(model)
+    dt_win.show()
+    qapp.processEvents()
+
+    toolbars = dt_win.findChildren(QToolBar)
+    assert toolbars
+    tb = toolbars[0]
+    assert tb.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+    assert tb.iconSize() == QSize(24, 24)
+    for name in ("Stack", "Data Filter", "Tabulate", "Graph Builder", "Spec Limits", "TopSub vs FATP", "Flatness 2D/3D", "Export", "Theme"):
+        ico = make_datatable_toolbar_icon(name, 24)
+        assert not ico.isNull()
+        pm = ico.pixmap(24, 24)
+        assert pm.width() == 24 and pm.height() == 24
+    dt_win.close()
+
+    # 2. Nested JMPTabulateWindow: multi-level row/column grouping + merged column spans + bottom "All" row
+    tab_win = JMPTabulateWindow(model)
+    tab_win.show()
+    tab_win.row_drop_zone.set_entries([("col", "Vendor"), ("col", "Config")])
+    tab_win.col_drop_zone.set_entries([("col", "Config"), ("stat", "N"), ("stat", "Mean")])
+    qapp.processEvents()
+
+    tbl = tab_win.result_table
+    has_merged_col_span = any(
+        tbl.columnSpan(0, c) > 1 for c in range(tbl.columnCount())
+    )
+    assert has_merged_col_span
+    last_row = tbl.rowCount() - 1
+    assert tbl.item(last_row, 0) is not None
+    assert tbl.item(last_row, 0).text() == "All"
+    tab_win.close()

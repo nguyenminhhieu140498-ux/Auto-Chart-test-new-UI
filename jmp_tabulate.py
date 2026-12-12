@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
-from PySide6.QtGui import QAction, QDrag
+from PySide6.QtGui import QAction, QColor, QDrag, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
@@ -129,13 +129,13 @@ class _TabulateDropZone(QFrame):
         )
         self.list_widget.setWrapping(orientation == "horizontal")
         self.list_widget.setDragEnabled(True)
-        self.list_widget.setMaximumHeight(54 if orientation == "horizontal" else 260)
+        self.list_widget.setMaximumHeight(82 if orientation == "horizontal" else 300)
         self.list_widget.setStyleSheet("QListWidget { border: none; background: transparent; }")
         self.list_widget.startDrag = self._start_item_drag  # type: ignore[method-assign]
         lay.addWidget(self.list_widget, 1)
 
         if orientation == "horizontal":
-            self.setMinimumHeight(68)
+            self.setMinimumHeight(74)
         else:
             self.setMinimumWidth(140)
 
@@ -537,7 +537,6 @@ class JMPTabulateWindow(QMainWindow):
             stats = ["N"]
 
         num_cols = self._model.numeric_columns()
-        # Separate grouping columns (Character or few unique values) vs numeric measure columns
         row_group_cols = [c for c in row_cols if c not in num_cols]
         col_group_cols = [c for c in col_cols if c not in num_cols]
         measure_cols = [c for c in (col_cols + row_cols) if c in num_cols]
@@ -550,8 +549,20 @@ class JMPTabulateWindow(QMainWindow):
             if row_cols[0] in measure_cols:
                 measure_cols.remove(row_cols[0])
 
-        raw_fail = self._model.compute_fail_mask(measure_cols or num_cols or None)
-        fail_series = pd.Series(raw_fail, index=self._model.df.index).reindex(df.index, fill_value=False)
+        overall_fail = pd.Series(
+            self._model.compute_fail_mask(measure_cols or num_cols or None),
+            index=self._model.df.index,
+        ).reindex(df.index, fill_value=False)
+        fail_by_measure: dict[str | None, pd.Series] = {None: overall_fail}
+        for m_col in measure_cols:
+            if m_col in self._model.specs_by_col:
+                fail_by_measure[m_col] = pd.Series(
+                    self._model.compute_fail_mask([m_col]),
+                    index=self._model.df.index,
+                ).reindex(df.index, fill_value=False)
+            else:
+                fail_by_measure[m_col] = overall_fail
+
         total_n = len(df)
 
         if row_group_cols:
@@ -564,39 +575,189 @@ class JMPTabulateWindow(QMainWindow):
         else:
             col_groups = [((), df)]
 
-        records: list[dict[str, Any]] = []
-        for r_key, r_df in row_groups:
-            rec: dict[str, Any] = {}
-            r_tuple = r_key if isinstance(r_key, tuple) else (r_key,)
-            for cname, val in zip(row_group_cols, r_tuple):
-                rec[cname] = "" if pd.isna(val) else str(val)
+        # Build column leaf descriptors: each leaf has a header_tuple of equal depth
+        target_measures: list[str | None] = list(measure_cols) if measure_cols else [None]
+        col_leaves: list[tuple[tuple[str, ...], pd.DataFrame, str | None, str]] = []
+        for c_key, c_df in col_groups:
+            c_tuple = c_key if isinstance(c_key, tuple) else (c_key,)
+            c_labels = tuple("" if pd.isna(v) else str(v) for v in c_tuple)
+            for m_col in target_measures:
+                m_labels = (m_col,) if m_col is not None else ()
+                for stat in stats:
+                    header_tuple = c_labels + m_labels + (stat,)
+                    col_leaves.append((header_tuple, c_df, m_col, stat))
 
+        row_keys_list: list[tuple[str, ...]] = []
+        data_matrix: list[list[Any]] = []
+        for r_key, r_df in row_groups:
+            r_tuple = r_key if isinstance(r_key, tuple) else (r_key,)
+            r_labels = tuple("" if pd.isna(v) else str(v) for v in r_tuple)
+            row_keys_list.append(r_labels)
             row_total = len(r_df)
-            for c_key, c_df in col_groups:
-                c_tuple = c_key if isinstance(c_key, tuple) else (c_key,)
-                c_prefix = " / ".join("" if pd.isna(v) else str(v) for v in c_tuple)
+            row_vals: list[Any] = []
+            for _hdr, c_df, m_col, stat in col_leaves:
                 sub_idx = r_df.index.intersection(c_df.index)
                 sub_df = df.loc[sub_idx]
                 col_total = len(c_df)
+                f_series = fail_by_measure.get(m_col, overall_fail)
+                row_vals.append(
+                    self._compute_stat_value(stat, sub_df, f_series, m_col, total_n, row_total, col_total)
+                )
+            data_matrix.append(row_vals)
 
-                target_measures = measure_cols if measure_cols else [None]
-                for stat in stats:
-                    needs_measure = stat in ("Mean", "Std Dev", "Min", "Max", "Range")
-                    measures_for_stat = target_measures if needs_measure else [None]
-                    for m_col in measures_for_stat:
-                        parts = [p for p in (c_prefix, m_col, stat) if p]
-                        col_header = " - ".join(parts)
-                        rec[col_header] = self._compute_stat_value(
-                            stat, sub_df, fail_series, m_col, total_n, row_total, col_total
-                        )
-            records.append(rec)
+        # Compute "All" summary bottom row across all rows
+        all_row_vals: list[Any] = []
+        for _hdr, c_df, m_col, stat in col_leaves:
+            f_series = fail_by_measure.get(m_col, overall_fail)
+            all_row_vals.append(
+                self._compute_stat_value(stat, c_df, f_series, m_col, total_n, total_n, len(c_df))
+            )
 
-        out_df = pd.DataFrame(records)
-        self._render_dataframe(out_df)
+        self._render_pivot_table(
+            row_group_cols=row_group_cols,
+            row_keys_list=row_keys_list,
+            col_leaves=col_leaves,
+            data_matrix=data_matrix,
+            all_row_vals=all_row_vals,
+        )
+
+    @staticmethod
+    def _format_cell_value(val: Any) -> str:
+        if pd.isna(val):
+            return ""
+        if isinstance(val, (int, np.integer)):
+            return str(int(val))
+        if isinstance(val, (float, np.floating)):
+            return f"{float(val):.4g}"
+        return str(val)
+
+    def _render_pivot_table(
+        self,
+        row_group_cols: list[str],
+        row_keys_list: list[tuple[str, ...]],
+        col_leaves: list[tuple[tuple[str, ...], pd.DataFrame, str | None, str]],
+        data_matrix: list[list[Any]],
+        all_row_vals: list[Any],
+    ) -> None:
+        """Render multi-level merged column headers, grouped row keys, and an All summary bottom row."""
+        n_row_cols = len(row_group_cols)
+        n_data_cols = len(col_leaves)
+        total_cols = n_row_cols + n_data_cols
+        n_hdr_rows = len(col_leaves[0][0]) if col_leaves else 1
+        n_data_rows = len(data_matrix)
+        has_all_row = n_data_cols > 0
+
+        # Build flat DataFrame for Export Excel/CSV
+        flat_cols = list(row_group_cols) + [" - ".join(hdr) for hdr, _, _, _ in col_leaves]
+        flat_records: list[list[Any]] = []
+        for r_idx, vals in enumerate(data_matrix):
+            keys = list(row_keys_list[r_idx]) if r_idx < len(row_keys_list) else []
+            flat_records.append(keys + vals)
+        if has_all_row:
+            all_keys = (["All"] + [""] * max(0, n_row_cols - 1)) if n_row_cols > 0 else []
+            flat_records.append(all_keys + all_row_vals)
+        self._current_df = pd.DataFrame(flat_records, columns=flat_cols)
+
+        self.result_table.clear()
+        self.result_table.clearSpans()
+        self.result_table.horizontalHeader().setVisible(False)
+        self.result_table.verticalHeader().setVisible(False)
+
+        total_rows = n_hdr_rows + n_data_rows + (1 if has_all_row else 0)
+        self.result_table.setColumnCount(total_cols)
+        self.result_table.setRowCount(total_rows)
+
+        hdr_bg = QColor("#e8edf3")
+        hdr_fg = QColor("#1e293b")
+        all_bg = QColor("#f1f5f9")
+        bold_font = QFont(self.result_table.font())
+        bold_font.setBold(True)
+
+        # 1. Row-group column headers on the left (span vertically across header rows)
+        for c in range(n_row_cols):
+            item = QTableWidgetItem(row_group_cols[c])
+            item.setFont(bold_font)
+            item.setBackground(hdr_bg)
+            item.setForeground(hdr_fg)
+            item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.result_table.setItem(0, c, item)
+            if n_hdr_rows > 1:
+                self.result_table.setSpan(0, c, n_hdr_rows, 1)
+
+        # 2. Multi-level merged column headers using setSpan
+        col_tuples = [hdr for hdr, _, _, _ in col_leaves]
+        for lvl in range(n_hdr_rows):
+            c_idx = 0
+            while c_idx < n_data_cols:
+                prefix = col_tuples[c_idx][: lvl + 1]
+                span_end = c_idx + 1
+                while span_end < n_data_cols and col_tuples[span_end][: lvl + 1] == prefix:
+                    span_end += 1
+                span_len = span_end - c_idx
+                item = QTableWidgetItem(col_tuples[c_idx][lvl])
+                item.setFont(bold_font)
+                item.setBackground(hdr_bg)
+                item.setForeground(hdr_fg)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.result_table.setItem(lvl, n_row_cols + c_idx, item)
+                if span_len > 1:
+                    self.result_table.setSpan(lvl, n_row_cols + c_idx, 1, span_len)
+                c_idx = span_end
+
+        # 3. Data rows with grouped row headers (blanking repeated outer row keys)
+        prev_keys: tuple[str, ...] | None = None
+        for r_idx, vals in enumerate(data_matrix):
+            tbl_row = n_hdr_rows + r_idx
+            cur_keys = row_keys_list[r_idx] if r_idx < len(row_keys_list) else ()
+            for c in range(n_row_cols):
+                is_outer = c < n_row_cols - 1
+                if is_outer and prev_keys is not None and cur_keys[: c + 1] == prev_keys[: c + 1]:
+                    txt = ""
+                else:
+                    txt = cur_keys[c] if c < len(cur_keys) else ""
+                item = QTableWidgetItem(txt)
+                item.setFont(bold_font)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.result_table.setItem(tbl_row, c, item)
+            prev_keys = cur_keys
+
+            for c_idx, val in enumerate(vals):
+                item = QTableWidgetItem(self._format_cell_value(val))
+                item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.result_table.setItem(tbl_row, n_row_cols + c_idx, item)
+
+        # 4. "All" summary bottom row
+        if has_all_row:
+            all_row = n_hdr_rows + n_data_rows
+            if n_row_cols > 0:
+                all_lbl = QTableWidgetItem("All")
+                all_lbl.setFont(bold_font)
+                all_lbl.setBackground(all_bg)
+                all_lbl.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                all_lbl.setFlags(all_lbl.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.result_table.setItem(all_row, 0, all_lbl)
+                if n_row_cols > 1:
+                    self.result_table.setSpan(all_row, 0, 1, n_row_cols)
+            for c_idx, val in enumerate(all_row_vals):
+                item = QTableWidgetItem(self._format_cell_value(val))
+                item.setFont(bold_font)
+                item.setBackground(all_bg)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.result_table.setItem(all_row, n_row_cols + c_idx, item)
+
+        self.result_table.resizeColumnsToContents()
 
     def _render_dataframe(self, df: pd.DataFrame) -> None:
         self._current_df = df.copy()
         self.result_table.clear()
+        self.result_table.clearSpans()
+        self.result_table.horizontalHeader().setVisible(True)
+        self.result_table.verticalHeader().setVisible(True)
         if df.empty and len(df.columns) == 0:
             self.result_table.setRowCount(0)
             self.result_table.setColumnCount(0)
@@ -609,13 +770,7 @@ class JMPTabulateWindow(QMainWindow):
         for r in range(len(df)):
             for c in range(len(df.columns)):
                 val = df.iat[r, c]
-                if pd.isna(val):
-                    txt = ""
-                elif isinstance(val, (float, np.floating)):
-                    txt = f"{float(val):.4g}"
-                else:
-                    txt = str(val)
-                item = QTableWidgetItem(txt)
+                item = QTableWidgetItem(self._format_cell_value(val))
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.result_table.setItem(r, c, item)
 

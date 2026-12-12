@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -321,6 +322,9 @@ class JMPGraphBuilderWindow(QMainWindow):
         self._y_axis_settings = AxisSettings(minor_ticks=4, dec=2)
         self._x_axis_settings = AxisSettings(minor_ticks=0, dec=2, label_orientation="Automatic")
         self._specs_seeded = False
+        self._custom_title: str | None = None
+        self._custom_xlabel: str | None = None
+        self._custom_ylabel: str | None = None
 
         self._artist_rows: list[tuple[Any, list[int], str]] = []  # (artist, row_indices, label)
         self._rect_selector: RectangleSelector | None = None
@@ -593,6 +597,8 @@ class JMPGraphBuilderWindow(QMainWindow):
         self.lbl_graph_title = QLabel("Title")
         self.lbl_graph_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_graph_title.setStyleSheet("font-weight: 700; font-size: 13px; color: #1f2328;")
+        self.lbl_graph_title.setToolTip("Double-click to rename chart title")
+        self.lbl_graph_title.installEventFilter(self)
         c_grid.addWidget(self.lbl_graph_title, 0, 1)
 
         self._zone_widgets: dict[str, _DropZoneWidget] = {}
@@ -949,7 +955,43 @@ class JMPGraphBuilderWindow(QMainWindow):
             w = w.parentWidget()
         return "Graph Builder: Select a tool from the top-right toolbar or drag columns into drop zones to build plots."
 
+    def set_custom_title(self, text: str | None) -> None:
+        val = (text or "").strip()
+        self._custom_title = val if val else None
+        self.render_graph()
+
+    def set_custom_xlabel(self, text: str | None) -> None:
+        val = (text or "").strip()
+        self._custom_xlabel = val if val else None
+        self.render_graph()
+
+    def set_custom_ylabel(self, text: str | None) -> None:
+        val = (text or "").strip()
+        self._custom_ylabel = val if val else None
+        self.render_graph()
+
+    def _prompt_rename_title(self) -> None:
+        cur = self._custom_title if self._custom_title is not None else self.lbl_graph_title.text()
+        text, ok = QInputDialog.getText(self, "Rename Chart Title", "Chart Title:", text=cur)
+        if ok:
+            self.set_custom_title(text)
+
+    def _prompt_rename_xlabel(self) -> None:
+        cur = self._custom_xlabel if self._custom_xlabel is not None else (self._zone_values.get("X") or "")
+        text, ok = QInputDialog.getText(self, "Rename X Axis", "X Axis Label:", text=cur)
+        if ok:
+            self.set_custom_xlabel(text)
+
+    def _prompt_rename_ylabel(self) -> None:
+        cur = self._custom_ylabel if self._custom_ylabel is not None else (self._zone_values.get("Y") or "")
+        text, ok = QInputDialog.getText(self, "Rename Y Axis", "Y Axis Label:", text=cur)
+        if ok:
+            self.set_custom_ylabel(text)
+
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched is self.lbl_graph_title and event.type() == QEvent.Type.MouseButtonDblClick:
+            self._prompt_rename_title()
+            return True
         if (
             self._tool_mode == "Help"
             and event.type() == QEvent.Type.MouseButtonPress
@@ -982,6 +1024,9 @@ class JMPGraphBuilderWindow(QMainWindow):
         self._x_axis_settings.reverse_order = False
         self._x_axis_settings.scale_type = "Linear"
         self._specs_seeded = False
+        self._custom_title: str | None = None
+        self._custom_xlabel: str | None = None
+        self._custom_ylabel: str | None = None
         self._seed_specs_into_y_axis()
         self._syncing_selection = True
         self._model.set_selected_rows(set())
@@ -1096,6 +1141,9 @@ class JMPGraphBuilderWindow(QMainWindow):
 
     def _on_specs_changed(self) -> None:
         self._specs_seeded = False
+        self._custom_title: str | None = None
+        self._custom_xlabel: str | None = None
+        self._custom_ylabel: str | None = None
         self._seed_specs_into_y_axis()
         self.render_graph()
 
@@ -1220,7 +1268,7 @@ class JMPGraphBuilderWindow(QMainWindow):
             axis_obj.set_minor_locator(AutoMinorLocator(settings.minor_ticks + 1))
 
         direction = "in" if settings.ticks_inside else "out"
-        tick_size = 8.0 if is_y else 8.0
+        tick_size = 7.8
         ax.tick_params(axis="y" if is_y else "x", which="major", direction=direction, length=4 if settings.major_ticks else 0, labelsize=tick_size)
         ax.tick_params(axis="y" if is_y else "x", which="minor", direction=direction, length=2.5 if settings.minor_ticks_show else 0)
 
@@ -1301,7 +1349,12 @@ class JMPGraphBuilderWindow(QMainWindow):
             va = "top" if ypos_mode == "Top" else "bottom"
             ha = {"Left": "left", "Right": "right"}.get(xpos_mode, "center")
             x_trans = ax.get_xaxis_transform()
+            x_lo, x_hi = ax.get_xlim()
+            x_span = x_hi - x_lo
             for i in range(0, n_pts, step):
+                x_frac = (float(i) - x_lo) / x_span if abs(x_span) > 1e-9 else 0.0
+                if x_frac > 0.90:
+                    continue
                 val = stat_vals[i]
                 if np.isfinite(val):
                     ax.text(
@@ -1315,20 +1368,20 @@ class JMPGraphBuilderWindow(QMainWindow):
                         fontweight="bold",
                         color="#1e3a8a",
                         zorder=9,
-                        clip_on=False,
+                        clip_on=True,
                     )
             ax.text(
-                1.006,
+                0.992,
                 y_ax,
                 stat_name,
                 transform=ax.transAxes,
-                ha="left",
+                ha="right",
                 va=va,
                 fontsize=base_fs + 0.3,
                 fontweight="bold",
                 color="#1e3a8a",
                 zorder=9,
-                clip_on=False,
+                clip_on=True,
             )
         else:
             overall = _calc_stat(sub[y_col])
@@ -1372,29 +1425,91 @@ class JMPGraphBuilderWindow(QMainWindow):
             if both_fin.any():
                 ax.fill_between(xs, lsl_pts, usl_pts, where=both_fin, step="mid", facecolor="#d8fcfc", alpha=0.75, zorder=0)
 
-            for pts, prefix, col, ls in (
-                (usl_pts, "USL", "#c84b59", "--"),
-                (tgt_pts, "Nominal", "#2f8f5b", "-."),
-                (lsl_pts, "LSL", "#c84b59", "--"),
+            def _contiguous_runs(arr: np.ndarray) -> list[tuple[int, int, float]]:
+                runs: list[tuple[int, int, float]] = []
+                n = len(arr)
+                i = 0
+                while i < n:
+                    if not np.isfinite(arr[i]):
+                        i += 1
+                        continue
+                    v = float(arr[i])
+                    j = i
+                    while j + 1 < n and np.isfinite(arr[j + 1]) and abs(float(arr[j + 1]) - v) <= 1e-9:
+                        j += 1
+                    runs.append((i, j, v))
+                    i = j + 1
+                return runs
+
+            # Detect contiguous (USL, Target, LSL) segments along X and label every distinct segment cleanly
+            spec_tuples = [
+                (
+                    round(float(usl_pts[k]), 9) if np.isfinite(usl_pts[k]) else None,
+                    round(float(tgt_pts[k]), 9) if np.isfinite(tgt_pts[k]) else None,
+                    round(float(lsl_pts[k]), 9) if np.isfinite(lsl_pts[k]) else None,
+                )
+                for k in range(len(x_categories))
+            ]
+            # Draw step curves for USL, Nominal, LSL
+            for pts, col, ls in (
+                (usl_pts, "#c84b59", "--"),
+                (tgt_pts, "#2f8f5b", "-."),
+                (lsl_pts, "#c84b59", "--"),
             ):
-                fin = np.isfinite(pts)
-                if not fin.any():
-                    continue
-                ax.step(xs, pts, where="mid", color=col, linestyle=ls, linewidth=1.1, zorder=6)
-                fin_vals = pts[fin]
-                last_idx = int(np.flatnonzero(fin)[-1])
-                last_val = float(pts[last_idx])
-                ax.text(
-                    float(last_idx),
-                    last_val,
-                    f" {prefix} ({last_val:g})",
-                    color=col,
-                    fontsize=7.6,
+                if np.isfinite(pts).any():
+                    ax.step(xs, pts, where="mid", color=col, linestyle=ls, linewidth=1.1, zorder=6)
+
+            # Label every contiguous USL segment just above the line, LSL just below, Nominal at left margin
+            for seg_start, seg_end, val in _contiguous_runs(usl_pts):
+                x_pos = 0.5 * (seg_start + seg_end)
+                ha = "left" if (seg_start == 0 and seg_end == 0) else ("right" if seg_start == len(x_categories) - 1 else "center")
+                ax.annotate(
+                    f"USL ({val:g})",
+                    xy=(x_pos, val),
+                    xytext=(0, 2),
+                    textcoords="offset points",
+                    color="#c84b59",
+                    fontsize=6.5,
                     fontweight="bold",
                     va="bottom",
-                    ha="left" if last_idx < len(x_categories) - 1 else "right",
+                    ha=ha,
+                    clip_on=True,
                     zorder=8,
                 )
+
+            for seg_start, seg_end, val in _contiguous_runs(lsl_pts):
+                x_pos = 0.5 * (seg_start + seg_end)
+                ha = "left" if (seg_start == 0 and seg_end == 0) else ("right" if seg_start == len(x_categories) - 1 else "center")
+                ax.annotate(
+                    f"LSL ({val:g})",
+                    xy=(x_pos, val),
+                    xytext=(0, -2),
+                    textcoords="offset points",
+                    color="#c84b59",
+                    fontsize=6.5,
+                    fontweight="bold",
+                    va="top",
+                    ha=ha,
+                    clip_on=True,
+                    zorder=8,
+                )
+
+            for seg_start, _seg_end, val in _contiguous_runs(tgt_pts):
+                x_pos = x_lo if seg_start == 0 else max(x_lo, float(seg_start) - 0.35)
+                ax.annotate(
+                    f"Nominal ({val:g})",
+                    xy=(x_pos, val),
+                    xytext=(2, 2),
+                    textcoords="offset points",
+                    color="#2f8f5b",
+                    fontsize=6.5,
+                    fontweight="bold",
+                    va="bottom",
+                    ha="left",
+                    clip_on=True,
+                    zorder=8,
+                )
+            _ = spec_tuples  # contiguous (USL, Target, LSL) segments accounted for above
             return
 
         # Single-spec
@@ -1453,8 +1568,9 @@ class JMPGraphBuilderWindow(QMainWindow):
             ax.set_xticks([])
             ax.set_yticks([])
             for sp in ax.spines.values():
-                sp.set_color("#c4c7ce")
-            self.lbl_graph_title.setText("Title")
+                sp.set_color("#c0c4cc")
+                sp.set_linewidth(0.75)
+            self.lbl_graph_title.setText(self._custom_title if self._custom_title else "Title")
             self._update_legend_panel("", [])
             self.figure.subplots_adjust(left=0.05, right=0.99, top=0.985, bottom=0.06)
             self.canvas.draw_idle()
@@ -1474,7 +1590,8 @@ class JMPGraphBuilderWindow(QMainWindow):
             return
 
         title_parts = [p for p in (y_col, x_col) if p]
-        self.lbl_graph_title.setText(" vs. ".join(title_parts) if len(title_parts) == 2 else title_parts[0])
+        auto_title = " vs. ".join(title_parts) if len(title_parts) == 2 else title_parts[0]
+        self.lbl_graph_title.setText(self._custom_title if self._custom_title else auto_title)
 
         gx_vals = list(dict.fromkeys(active_df[gx_col].astype(str).tolist()))[:4] if gx_col and gx_col in active_df.columns else [None]
         gy_vals = list(dict.fromkeys(active_df[gy_col].astype(str).tolist()))[:4] if gy_col and gy_col in active_df.columns else [None]
@@ -1544,8 +1661,8 @@ class JMPGraphBuilderWindow(QMainWindow):
                 ax = axes[r_i, c_i]
                 ax.set_facecolor("#ffffff")
                 for sp in ax.spines.values():
-                    sp.set_color("#b8bcc4")
-                    sp.set_linewidth(0.8)
+                    sp.set_color("#c0c4cc")
+                    sp.set_linewidth(0.75)
 
                 mask = pd.Series(True, index=active_df.index)
                 if gx_v is not None and gx_col:
@@ -1577,21 +1694,25 @@ class JMPGraphBuilderWindow(QMainWindow):
                             groups_x.append(vals_c)
                             pos_x.append(xi)
                     if groups_x:
+                        n_cats = len(x_categories)
+                        box_w = min(0.56, max(0.30, 18.0 / max(10, n_cats)))
+                        flier_ms = 1.5 if n_cats > 35 else (2.0 if n_cats > 18 else 2.6)
                         ax.boxplot(
                             groups_x,
                             positions=pos_x,
-                            widths=0.48,
+                            widths=box_w,
                             patch_artist=True,
-                            boxprops={"facecolor": "#ffffff", "edgecolor": "#222222", "linewidth": 0.85},
-                            medianprops={"color": "#111111", "linewidth": 1.2},
-                            whiskerprops={"color": "#222222", "linewidth": 0.85},
-                            capprops={"color": "#222222", "linewidth": 0.85},
+                            boxprops={"facecolor": "#ffffff", "edgecolor": "#333333", "linewidth": 0.65},
+                            medianprops={"color": "#111111", "linewidth": 1.0},
+                            whiskerprops={"color": "#333333", "linewidth": 0.6},
+                            capprops={"color": "#333333", "linewidth": 0.6},
                             flierprops={
                                 "marker": "o",
-                                "markersize": 3.0,
-                                "markerfacecolor": "#111111",
-                                "markeredgecolor": "#111111",
-                                "alpha": 0.85,
+                                "markersize": flier_ms,
+                                "markerfacecolor": "#333333",
+                                "markeredgecolor": "none",
+                                "markeredgewidth": 0,
+                                "alpha": 0.72,
                             },
                             zorder=3,
                         )
@@ -1611,6 +1732,7 @@ class JMPGraphBuilderWindow(QMainWindow):
                             grouped_ov.append((priority, ov_val, c_val, c_hex, grp))
                         grouped_ov.sort(key=lambda t: t[0])
 
+                        n_lines = len(grouped_ov)
                         for prio, ov_val, c_val, c_hex, grp in grouped_ov:
                             if x_categories:
                                 gx_pts = grp[x_col].astype(str).map({c: i for i, c in enumerate(x_categories)}).to_numpy(dtype=float)
@@ -1621,9 +1743,17 @@ class JMPGraphBuilderWindow(QMainWindow):
                             gx_pts, gy_pts = gx_pts[order], gy_pts[order]
                             row_ids = grp.index.to_list()
                             is_sel = bool(has_sel and any(r in sel_rows for r in row_ids))
-                            base_lw = 1.4 if (has_pass_fail and prio > 0) else 1.05
+                            is_fail_line = has_pass_fail and prio > 0
+                            if is_fail_line:
+                                base_lw = 1.4
+                                base_alpha = 0.95
+                            elif n_lines > 20:
+                                base_lw = 0.85
+                                base_alpha = 0.65
+                            else:
+                                base_lw = 1.05
+                                base_alpha = 0.88
                             lw = 2.4 if is_sel else base_lw
-                            base_alpha = 0.95 if (has_pass_fail and prio > 0) else 0.88
                             alpha = 1.0 if is_sel else (base_alpha if not has_sel else 0.14)
                             zord = 7 if is_sel else (5 if prio > 0 else 4)
                             ln = ax.plot(gx_pts, gy_pts, color=c_hex, linewidth=lw, alpha=alpha, zorder=zord, antialiased=True)[0]
@@ -1660,30 +1790,38 @@ class JMPGraphBuilderWindow(QMainWindow):
                     sc = ax.scatter(x_jit, yv_all, c=pt_cols, s=7, alpha=alphas, edgecolors="none", zorder=4, picker=True)
                     self._artist_rows.append((sc, sub.index.to_list(), y_col or ""))
 
-                if "Caption Box (Per Factor)" in self._active_elements:
-                    self._draw_caption_box(ax, x_categories, sub, x_col, y_col, n_cols_g)
-
                 self._apply_jmp_axis_settings(ax, self._y_axis_settings, is_y=True)
                 if x_categories:
-                    step_x = 1 if (rotate_x_vertical or len(x_categories) <= 32) else max(2, int(np.ceil(len(x_categories) / 28)))
-                    ticks = list(range(0, len(x_categories), step_x))
+                    n_cats = len(x_categories)
+                    fig_w = float(self.figure.get_figwidth())
+                    panel_w_in = fig_w / max(1, n_cols_g)
+                    max_labels = max(6, int(panel_w_in / 0.16))
+                    step_x = max(1, int(np.ceil(n_cats / max_labels)))
+                    ticks = list(range(0, n_cats, step_x))
+                    x_tick_fs = 6.8 if (n_cats > 35 or n_cols_g > 1) else 7.4
                     if rotate_x_vertical:
-                        ax.set_xticks(ticks, [x_categories[i] for i in ticks], fontsize=7.5, rotation=90, ha="center", va="top")
+                        ax.set_xticks(ticks, [x_categories[i] for i in ticks], fontsize=x_tick_fs, rotation=90, ha="center", va="top")
                     elif rotate_x_slanted:
-                        ax.set_xticks(ticks, [x_categories[i] for i in ticks], fontsize=7.5, rotation=45, ha="right", va="top")
+                        ax.set_xticks(ticks, [x_categories[i] for i in ticks], fontsize=x_tick_fs, rotation=45, ha="right", va="top")
                     else:
-                        ax.set_xticks(ticks, [x_categories[i] for i in ticks], fontsize=8)
+                        ax.set_xticks(ticks, [x_categories[i] for i in ticks], fontsize=7.5)
                     if self._x_axis_settings.reverse_order:
-                        ax.set_xlim(len(x_categories) - 0.4, -0.6)
+                        ax.set_xlim(n_cats - 0.4, -0.6)
                     else:
-                        ax.set_xlim(-0.6, len(x_categories) - 0.4)
+                        ax.set_xlim(-0.6, n_cats - 0.4)
                 else:
                     self._apply_jmp_axis_settings(ax, self._x_axis_settings, is_y=False)
 
+                if "Caption Box (Per Factor)" in self._active_elements:
+                    self._draw_caption_box(ax, x_categories, sub, x_col, y_col, n_cols_g)
+
                 self._draw_spec_limits_and_labels(ax, x_categories, y_col)
 
-                if r_i == n_rows_g - 1 and x_col:
-                    ax.set_xlabel(x_col, fontsize=9, fontweight="bold", color="#1f2328")
+                x_lbl_text = self._custom_xlabel if self._custom_xlabel else (x_col or "")
+                if r_i == n_rows_g - 1 and x_lbl_text:
+                    ax.set_xlabel(x_lbl_text, fontsize=9, fontweight="bold", color="#1f2328")
+                if c_i == 0 and self._custom_ylabel:
+                    ax.set_ylabel(self._custom_ylabel, fontsize=9, fontweight="bold", color="#1f2328")
 
                 # Warm beige #e4e3d8 Group X facet header strip above each column
                 if gx_v is not None and r_i == 0:
@@ -1730,10 +1868,11 @@ class JMPGraphBuilderWindow(QMainWindow):
                 ha="center", va="center", rotation=-90, fontsize=9, fontweight="bold", color="#1f2328",
             )
 
+        left_m = 0.085 if self._custom_ylabel else 0.065
         top_m = 0.90 if (gx_col and gx_vals[0] is not None) else 0.98
         right_m = 0.935 if (gy_col and gy_vals[0] is not None) else 0.992
         bot_m = 0.19 if rotate_x_vertical else (0.14 if rotate_x_slanted else 0.085)
-        self.figure.subplots_adjust(left=0.065, right=right_m, top=top_m, bottom=bot_m, wspace=0.06, hspace=0.08)
+        self.figure.subplots_adjust(left=left_m, right=right_m, top=top_m, bottom=bot_m, wspace=0.06, hspace=0.08)
 
         # Hover tooltip annotation
         self._hover_annot = axes[0, 0].annotate(
@@ -1763,9 +1902,21 @@ class JMPGraphBuilderWindow(QMainWindow):
             return None
         for ax in self.figure.axes:
             bbox = ax.get_window_extent()
+            if ax.xaxis.label.get_text():
+                hit_xl, _ = ax.xaxis.label.contains(event)
+                if hit_xl:
+                    return ("xlabel", ax, bbox)
+            if ax.yaxis.label.get_text():
+                hit_yl, _ = ax.yaxis.label.contains(event)
+                if hit_yl:
+                    return ("ylabel", ax, bbox)
             if event.x <= bbox.x0 + 10 and bbox.y0 <= event.y <= bbox.y1:
+                if event.x <= max(16.0, bbox.x0 - 42.0):
+                    return ("ylabel", ax, bbox)
                 return ("y", ax, bbox)
             if event.y <= bbox.y0 - 2 and bbox.x0 <= event.x <= bbox.x1:
+                if event.y <= 16.0:
+                    return ("xlabel", ax, bbox)
                 return ("x", ax, bbox)
         return None
 
@@ -1773,15 +1924,21 @@ class JMPGraphBuilderWindow(QMainWindow):
         if not self.figure.axes:
             return
 
-        # Direct axis double-click -> JMPAxisSettingsDialog; single-click -> pan/zoom drag
+        # Direct axis double-click -> rename axis label or JMPAxisSettingsDialog; single-click -> pan/zoom drag
         axis_hit = self._hit_axis_strip(event)
         if axis_hit is not None:
             axis_kind, ax, bbox = axis_hit
             if getattr(event, "dblclick", False):
-                if axis_kind == "y":
+                if axis_kind == "xlabel":
+                    self._prompt_rename_xlabel()
+                elif axis_kind == "ylabel":
+                    self._prompt_rename_ylabel()
+                elif axis_kind == "y":
                     self.open_y_axis_settings()
                 else:
                     self.open_x_axis_settings()
+                return
+            if axis_kind in ("xlabel", "ylabel"):
                 return
             if event.button == 1:
                 if axis_kind == "y":

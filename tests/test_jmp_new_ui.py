@@ -1178,3 +1178,47 @@ def test_v30_graph_builder_2x2_70pt_lines_colors_and_streamlined_export(qapp, tm
 
     tab.close()
     gb.close()
+
+
+def test_v30_unified_mapping_ui_scroll_and_unclipped_combos(qapp):
+    from PySide6.QtWidgets import QScrollArea
+    from auto_charting_app import AutoChartingWindow
+    from jmp_launcher import JMPLauncherWindow
+    from topsub_comparison_window import TopSubComparisonWindow
+
+    launcher = JMPLauncherWindow(language="en")
+    launcher.show()
+    qapp.processEvents()
+    assert isinstance(launcher.left_scroll_area, QScrollArea)
+    for combo in (launcher.unit_key, launcher.mapping_key, launcher.bm_config_key):
+        parent_wrap = combo.parentWidget()
+        assert parent_wrap is not None
+        assert parent_wrap.minimumHeight() >= 60
+        assert combo.height() >= 28
+    launcher.close()
+
+    classic = AutoChartingWindow(language="en")
+    classic.show()
+    qapp.processEvents()
+    assert hasattr(classic, "bm_sheet_combo")
+    assert hasattr(classic, "bm_mode_combo")
+    assert hasattr(classic, "btn_export_mapped_excel")
+    for flt in (classic.unit_key_filter, classic.mapping_key_filter, classic.bm_config_filter):
+        assert flt.minimumHeight() >= 26
+    classic.close()
+
+    topsub = TopSubComparisonWindow(language="en")
+    topsub.show()
+    qapp.processEvents()
+    assert hasattr(topsub, "bm_sheet_combo")
+    assert hasattr(topsub, "bm_mode_combo")
+    assert hasattr(topsub, "btn_export_bridged_excel")
+    for flt in (
+        topsub.ts_sn_filter,
+        topsub.map_tc_filter,
+        topsub.map_unit_filter,
+        topsub.fatp_sn_filter,
+        topsub.bm_cfg_filter,
+    ):
+        assert flt.minimumHeight() >= 26
+    topsub.close()

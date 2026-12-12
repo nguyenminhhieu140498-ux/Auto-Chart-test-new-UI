@@ -44,6 +44,12 @@ from PySide6.QtWidgets import (
 )
 
 from chart_viewer import ChartOptionsDialog, ChartPreviewView, UnitHighlightCard, figure_to_pixmap
+from bm_parser import (
+    detect_bm_structure,
+    get_bm_sheet_names,
+    parse_build_matrix_table1,
+    parse_build_matrix_table2,
+)
 from cosmetic_charts import (
     SPEC_COLUMNS,
     _norm_key,
@@ -85,6 +91,8 @@ from ui_shared import (
     filter_vendor_breakdown_fields,
     fit_window_to_screen,
     get_current_theme,
+    make_filterable_combo,
+    populate_filterable_combo,
     set_app_theme,
     set_status_message,
 )
@@ -119,7 +127,10 @@ class TopSubComparisonWindow(QMainWindow):
         self.topsub_raw: pd.DataFrame | None = None
         self.fatp_raw: pd.DataFrame | None = None
         self.mapping_data: pd.DataFrame | None = None
+        self.bm_path: Path | None = None
         self.bm_data: pd.DataFrame | None = None
+        self._bm_config_col: str = ""
+        self._bm_structure: dict | None = None
         self._topsub_limits: dict[str, dict[str, float]] = {}
         self._fatp_limits: dict[str, dict[str, float]] = {}
 
@@ -281,25 +292,42 @@ class TopSubComparisonWindow(QMainWindow):
         self.grp_bridge = QGroupBox()
         f1 = QFormLayout(self.grp_bridge)
         f1.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        f1.setSpacing(7)
-        self.lbl_ts_sn = QLabel()
-        self.lbl_map_tc = QLabel()
-        self.lbl_map_unit = QLabel()
-        self.lbl_fatp_sn = QLabel()
+        f1.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
+        f1.setSpacing(8)
+        self.lbl_ts_sn = QLabel("Top Sub File — Top Case SN")
+        self.lbl_map_tc = QLabel("Mapping List — Top Case SN")
+        self.lbl_map_unit = QLabel("Mapping List — Unit SN")
+        self.lbl_fatp_sn = QLabel("FATP File — Unit SN")
         self.lbl_dup_mode = QLabel()
-        self.lbl_bm_cfg = QLabel()
+        self.lbl_bm_sheet = QLabel("Build Matrix — Sheet")
+        self.lbl_bm_mode = QLabel("Build Matrix — Mode")
+        self.lbl_bm_cfg = QLabel("Build Matrix — Config Column")
 
-        self.ts_sn_col = QComboBox()
-        self.map_tc_col = QComboBox()
-        self.map_unit_col = QComboBox()
-        self.fatp_sn_col = QComboBox()
-        self.bm_cfg_col = QComboBox()
-        for cb in (self.ts_sn_col, self.map_tc_col, self.map_unit_col, self.fatp_sn_col, self.bm_cfg_col):
-            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            cb.setMinimumContentsLength(6)
-            cb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        ts_wrap, self.ts_sn_filter, self.ts_sn_col = make_filterable_combo("Filter Top Sub columns...")
+        tc_wrap, self.map_tc_filter, self.map_tc_col = make_filterable_combo("Filter Mapping Top Case columns...")
+        mu_wrap, self.map_unit_filter, self.map_unit_col = make_filterable_combo("Filter Mapping Unit SN columns...")
+        fatp_wrap, self.fatp_sn_filter, self.fatp_sn_col = make_filterable_combo("Filter FATP columns...")
+        bm_cfg_wrap, self.bm_cfg_filter, self.bm_cfg_col = make_filterable_combo("Filter Build Matrix config columns...")
+
+        self.bm_sheet_combo = QComboBox()
+        self.bm_sheet_combo.setMinimumHeight(30)
+        self.bm_sheet_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.bm_sheet_combo.currentIndexChanged.connect(self._reload_build_matrix_from_selection)
+
+        self.bm_mode_combo = QComboBox()
+        self.bm_mode_combo.setMinimumHeight(30)
+        self.bm_mode_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.bm_mode_combo.addItem("Table 1 — Summary / Notes", "table1")
+        self.bm_mode_combo.addItem("Table 2 — Detailed BOM (Component → Vendor)", "table2")
+        self.bm_mode_combo.setCurrentIndex(1)
+        self.bm_mode_combo.currentIndexChanged.connect(self._reload_build_matrix_from_selection)
+
+        self.lbl_bm_structure = QLabel("")
+        self.lbl_bm_structure.setObjectName("mutedLabel")
+        self.lbl_bm_structure.setWordWrap(True)
 
         self.duplicate_mode = QComboBox()
+        self.duplicate_mode.setMinimumHeight(30)
         self.duplicate_mode.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         for internal_mode, _ in DUPLICATE_MODES:
             self.duplicate_mode.addItem(internal_mode, internal_mode)
@@ -318,19 +346,28 @@ class TopSubComparisonWindow(QMainWindow):
         self.btn_bridge.setObjectName("primaryButton")
         self.btn_bridge.clicked.connect(self.run_bridging)
 
+        self.btn_export_bridged_excel = QPushButton("Export Mapped Excel (.xlsx)")
+        self.btn_export_bridged_excel.setObjectName("accentSecondary")
+        self.btn_export_bridged_excel.setEnabled(False)
+        self.btn_export_bridged_excel.clicked.connect(self.export_bridged_excel)
+
         self.help_bridge = HelpBadge("", "", self)
         hdr_hb = QHBoxLayout()
         hdr_hb.addStretch(1)
         hdr_hb.addWidget(self.help_bridge)
         f1.addRow(hdr_hb)
-        f1.addRow(self.lbl_ts_sn, self.ts_sn_col)
-        f1.addRow(self.lbl_map_tc, self.map_tc_col)
-        f1.addRow(self.lbl_map_unit, self.map_unit_col)
-        f1.addRow(self.lbl_fatp_sn, self.fatp_sn_col)
+        f1.addRow(self.lbl_ts_sn, ts_wrap)
+        f1.addRow(self.lbl_map_tc, tc_wrap)
+        f1.addRow(self.lbl_map_unit, mu_wrap)
+        f1.addRow(self.lbl_fatp_sn, fatp_wrap)
         f1.addRow(fuzzy_row)
         f1.addRow(self.lbl_dup_mode, self.duplicate_mode)
-        f1.addRow(self.lbl_bm_cfg, self.bm_cfg_col)
+        f1.addRow(self.lbl_bm_sheet, self.bm_sheet_combo)
+        f1.addRow(self.lbl_bm_mode, self.bm_mode_combo)
+        f1.addRow("", self.lbl_bm_structure)
+        f1.addRow(self.lbl_bm_cfg, bm_cfg_wrap)
         f1.addRow(self.btn_bridge)
+        f1.addRow(self.btn_export_bridged_excel)
         cl.addWidget(self.grp_bridge)
 
         # Card 2: Vendor · Breakdown Filters (with search)
@@ -782,12 +819,12 @@ class TopSubComparisonWindow(QMainWindow):
             self.lbl_bm.setText(self._t("bm_optional"))
 
         self.grp_bridge.setTitle(self._t("ts_sec_bridge"))
-        self.lbl_ts_sn.setText(self._t("ts_topsub_sn_col"))
-        self.lbl_map_tc.setText(self._t("ts_map_tc_col"))
-        self.lbl_map_unit.setText(self._t("ts_map_unit_col"))
-        self.lbl_fatp_sn.setText(self._t("ts_fatp_sn_col"))
+        self.lbl_ts_sn.setText("Top Sub File — Top Case SN")
+        self.lbl_map_tc.setText("Mapping List — Top Case SN")
+        self.lbl_map_unit.setText("Mapping List — Unit SN")
+        self.lbl_fatp_sn.setText("FATP File — Unit SN")
         self.lbl_dup_mode.setText(self._t("duplicate_mode"))
-        self.lbl_bm_cfg.setText(self._t("bm_config_key"))
+        self.lbl_bm_cfg.setText("Build Matrix — Config Column")
         self.btn_bridge.setText(self._t("ts_bridge_btn"))
 
         cur_dup = self.duplicate_mode.currentData()
@@ -913,16 +950,6 @@ class TopSubComparisonWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, self._t(title_key), "", "Excel (*.xlsx *.xlsm)")
         if not path:
             return None
-        template, ok = QInputDialog.getItem(
-            self,
-            self._t("dlg_select_template"),
-            self._t("dlg_template_prompt"),
-            ["Fleet Data - Insight Raw", "Fleet Data - PE Format"],
-            0 if title_key == "ts_open_topsub" else 1,
-            False,
-        )
-        if not ok:
-            return None
         sheets = pd.ExcelFile(path).sheet_names
         sheet = sheets[0]
         if len(sheets) > 1:
@@ -933,21 +960,18 @@ class TopSubComparisonWindow(QMainWindow):
             if not chosen:
                 return None
             sheet = chosen[0]
-        if template == "Fleet Data - PE Format":
-            frame, limits, _ = read_measurement_sheet(path, sheet, return_limits=True)
-        else:
-            prev_rows, suggested = preview_insight_raw_rows(path, sheet, max_rows=50, max_cols=30)
-            hdr_dlg = InsightHeaderDialog(
-                prev_rows,
-                suggested,
-                self._lang,
-                self,
-                load_more_cb=lambda n: preview_insight_raw_rows(path, sheet, max_rows=n, max_cols=30)[0],
-            )
-            if hdr_dlg.exec() != QDialog.DialogCode.Accepted:
-                return None
-            hdr = hdr_dlg.header_row()
-            frame, limits = read_insight_raw_sheet(path, sheet, hdr, return_limits=True)
+        prev_rows, suggested = preview_insight_raw_rows(path, sheet, max_rows=50, max_cols=30)
+        hdr_dlg = InsightHeaderDialog(
+            prev_rows,
+            suggested,
+            self._lang,
+            self,
+            load_more_cb=lambda n: preview_insight_raw_rows(path, sheet, max_rows=n, max_cols=30)[0],
+        )
+        if hdr_dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        hdr = hdr_dlg.header_row()
+        frame, limits = read_insight_raw_sheet(path, sheet, hdr, return_limits=True)
         return Path(path), sheet, frame, limits
 
     def open_topsub(self) -> None:
@@ -1002,15 +1026,41 @@ class TopSubComparisonWindow(QMainWindow):
             path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_bm"), "", "Excel (*.xlsx *.xlsm)")
             if not path:
                 return
-            sheets = pd.ExcelFile(path).sheet_names
+            self.bm_path = Path(path)
+            sheets = get_bm_sheet_names(path)
             default_idx = next((i for i, s in enumerate(sheets) if s.strip().casefold() == "fatp"), 0)
-            sheet = sheets[0]
-            if len(sheets) > 1:
-                sheet, ok = QInputDialog.getItem(self, self._t("dlg_open_bm"), "Sheet:", sheets, default_idx, False)
-                if not ok:
-                    return
-            self.bm_data = read_build_matrix_sheet(path, sheet)
-            self.lbl_bm.setText(f"{Path(path).name} — {sheet} ({len(self.bm_data)})")
+            self.bm_sheet_combo.blockSignals(True)
+            self.bm_sheet_combo.clear()
+            self.bm_sheet_combo.addItems(sheets)
+            if 0 <= default_idx < len(sheets):
+                self.bm_sheet_combo.setCurrentIndex(default_idx)
+            self.bm_sheet_combo.blockSignals(False)
+            self._reload_build_matrix_from_selection()
+        except Exception as exc:
+            self._error(str(exc))
+
+    def _reload_build_matrix_from_selection(self, *_) -> None:
+        if self.bm_path is None or not self.bm_sheet_combo.currentText():
+            return
+        try:
+            path = str(self.bm_path)
+            sheet = self.bm_sheet_combo.currentText()
+            mode = self.bm_mode_combo.currentData() or "table2"
+            struct = detect_bm_structure(path, sheet)
+            self._bm_structure = struct
+            if mode == "table1":
+                bm_df, cfg_col, meta = parse_build_matrix_table1(path, sheet)
+            else:
+                bm_df, cfg_col, meta = parse_build_matrix_table2(path, sheet)
+            self.bm_data = bm_df
+            self._bm_config_col = cfg_col or "Config"
+            self.lbl_bm.setText(f"{self.bm_path.name} — {sheet} ({len(bm_df)})")
+            t1_n = len(struct.get("table1_attributes", []))
+            t2_n = len(struct.get("table2_components", []))
+            n_cfg = len(struct.get("configs", []))
+            self.lbl_bm_structure.setText(
+                f"Sheet '{sheet}' | Table 1: {t1_n} attr rows × {n_cfg} configs | Table 2: {t2_n} components × {n_cfg} configs"
+            )
             self._refresh_bridge_combos()
             self._progress(100, self._t("status_bm_loaded", rows=len(self.bm_data), cols=len(self.bm_data.columns)))
         except Exception as exc:
@@ -1018,13 +1068,7 @@ class TopSubComparisonWindow(QMainWindow):
 
     @staticmethod
     def _set_combo(combo: QComboBox, names: list[str], selected: str = "") -> None:
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem("")
-        combo.addItems(names)
-        if selected in names:
-            combo.setCurrentText(selected)
-        combo.blockSignals(False)
+        populate_filterable_combo(combo, names, selected)
 
     def _refresh_bridge_combos(self) -> None:
         if self.topsub_raw is not None:
@@ -1064,6 +1108,7 @@ class TopSubComparisonWindow(QMainWindow):
             self.fatp_paired = res["fatp_paired"]
             self._mapping_added_cols = set(res["mapping_columns"])
             self._bm_added_cols = set(res["bm_columns"])
+            self.btn_export_bridged_excel.setEnabled(self.fatp_paired is not None and not self.fatp_paired.empty)
 
             ts_num = numeric_columns(self.topsub_paired)
             fatp_num = numeric_columns(self.fatp_paired)
@@ -1088,6 +1133,22 @@ class TopSubComparisonWindow(QMainWindow):
                     ),
                     level="ok",
                 )
+        except Exception as exc:
+            self._error(str(exc))
+
+    def export_bridged_excel(self) -> None:
+        if self.fatp_paired is None or self.fatp_paired.empty:
+            self._error("Run bridging first before exporting.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Mapped Excel", "topsub_fatp_mapped.xlsx", "Excel (*.xlsx)")
+        if not path:
+            return
+        try:
+            with pd.ExcelWriter(path, engine="openpyxl") as writer:
+                self.fatp_paired.to_excel(writer, sheet_name="FATP_Mapped", index=False)
+                if self.topsub_paired is not None and not self.topsub_paired.empty:
+                    self.topsub_paired.to_excel(writer, sheet_name="TopSub_Mapped", index=False)
+            self._progress(100, f"Exported mapped Excel ({len(self.fatp_paired):,} rows) -> {Path(path).name}", level="ok")
         except Exception as exc:
             self._error(str(exc))
 
@@ -1747,7 +1808,10 @@ class TopSubComparisonWindow(QMainWindow):
         self.topsub_raw = None
         self.fatp_raw = None
         self.mapping_data = None
+        self.bm_path = None
         self.bm_data = None
+        self._bm_config_col = ""
+        self._bm_structure = None
         self.topsub_paired = None
         self.fatp_paired = None
         self._mapping_added_cols = set()
@@ -1770,8 +1834,12 @@ class TopSubComparisonWindow(QMainWindow):
         self.lbl_fatp.setText(self._t("ts_not_loaded"))
         self.lbl_map.setText(self._t("ts_not_loaded"))
         self.lbl_bm.setText(self._t("bm_optional"))
-        for cb in (self.ts_sn_col, self.map_tc_col, self.map_unit_col, self.fatp_sn_col, self.bm_cfg_col, self.vendor_column, self.facet_column):
+        for cb in (self.ts_sn_col, self.map_tc_col, self.map_unit_col, self.fatp_sn_col, self.bm_cfg_col, self.bm_sheet_combo, self.vendor_column, self.facet_column):
             cb.clear()
+        self.lbl_bm_structure.setText("")
+        self.btn_export_bridged_excel.setEnabled(False)
+        for flt in (self.ts_sn_filter, self.map_tc_filter, self.map_unit_filter, self.fatp_sn_filter, self.bm_cfg_filter):
+            flt.clear()
         for lst in (self.vendor_values, self.facet_values, self.points_list):
             lst.clear()
         self.vendor_field_search.clear()

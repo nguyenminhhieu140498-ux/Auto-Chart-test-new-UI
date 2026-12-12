@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -60,9 +62,12 @@ from ui_shared import (
     InsightHeaderDialog,
     MultiSheetDialog,
     apply_app_theme,
+    apply_combo_filter,
     disable_wheel_on_combos,
     fit_window_to_screen,
     get_current_theme,
+    make_filterable_combo,
+    populate_filterable_combo,
     set_app_theme,
     set_status_message,
 )
@@ -251,16 +256,25 @@ class JMPLauncherWindow(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
 
-        # Left Panel: Unit Mapping & Build Matrix Controls
+        # Left Panel: Unit Mapping & Build Matrix Controls (scrollable)
+        self.left_scroll_area = QScrollArea()
+        self.left_scroll_area.setObjectName("inputControlsScrollArea")
+        self.left_scroll_area.setWidgetResizable(True)
+        self.left_scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.left_scroll_area.setMinimumWidth(520)
+        self.left_scroll_area.setMaximumWidth(640)
+        self.left_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.left_scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
         left_panel = QWidget()
-        left_panel.setMinimumWidth(420)
-        left_panel.setMaximumWidth(560)
         left_layout = QVBoxLayout(left_panel)
-        left_layout.setContentsMargins(0, 0, 8, 0)
+        left_layout.setContentsMargins(2, 2, 12, 8)
         left_layout.setSpacing(12)
 
         self.grp_mapping = QGroupBox()
         map_form = QFormLayout(self.grp_mapping)
+        map_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        map_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
         map_form.setSpacing(10)
         map_form.setContentsMargins(14, 16, 14, 14)
 
@@ -292,6 +306,8 @@ class JMPLauncherWindow(QMainWindow):
 
         self.lbl_dup_mode = QLabel()
         self.duplicate_mode = QComboBox()
+        self.duplicate_mode.setMinimumHeight(30)
+        self.duplicate_mode.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         for internal_val, tkey in DUPLICATE_MODES:
             self.duplicate_mode.addItem(self._t(tkey), internal_val)
         map_form.addRow(self.lbl_dup_mode, self.duplicate_mode)
@@ -311,11 +327,15 @@ class JMPLauncherWindow(QMainWindow):
 
         self.lbl_bm_sheet = QLabel("Build Matrix — Sheet")
         self.bm_sheet_combo = QComboBox()
+        self.bm_sheet_combo.setMinimumHeight(30)
+        self.bm_sheet_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.bm_sheet_combo.currentIndexChanged.connect(self._reload_build_matrix_from_selection)
         map_form.addRow(self.lbl_bm_sheet, self.bm_sheet_combo)
 
         self.lbl_bm_mode = QLabel("Build Matrix — Mode")
         self.bm_mode_combo = QComboBox()
+        self.bm_mode_combo.setMinimumHeight(30)
+        self.bm_mode_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.bm_mode_combo.addItem("Table 1 — Summary / Notes", "table1")
         self.bm_mode_combo.addItem("Table 2 — Detailed BOM (Component → Vendor)", "table2")
         self.bm_mode_combo.setCurrentIndex(1)
@@ -366,7 +386,8 @@ class JMPLauncherWindow(QMainWindow):
 
         left_layout.addWidget(cta_card)
         left_layout.addStretch(1)
-        splitter.addWidget(left_panel)
+        self.left_scroll_area.setWidget(left_panel)
+        splitter.addWidget(self.left_scroll_area)
 
         # Right Panel: Summary Metrics & Live Data Preview
         right_panel = QGroupBox("Dataset Summary & Preview")
@@ -396,6 +417,7 @@ class JMPLauncherWindow(QMainWindow):
         splitter.addWidget(right_panel)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
+        splitter.setSizes([540, 820])
         body_layout.addWidget(splitter, 1)
 
         # ── Bottom Status Bar ───────────────────────────────────────────────
@@ -680,46 +702,15 @@ class JMPLauncherWindow(QMainWindow):
 
     # ── Combo Refresh & Mapping ─────────────────────────────────────────────
     def _make_filterable_combo(self, placeholder: str = "Filter...") -> tuple[QWidget, QLineEdit, QComboBox]:
-        wrap = QWidget()
-        v = QVBoxLayout(wrap)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(3)
-        flt = QLineEdit()
-        flt.setPlaceholderText(placeholder)
-        flt.setClearButtonEnabled(True)
-        combo = QComboBox()
-        combo.setProperty("_all_items", [])
-        flt.textChanged.connect(lambda text, cb=combo: self._apply_combo_filter(cb, text))
-        v.addWidget(flt)
-        v.addWidget(combo)
-        return wrap, flt, combo
+        return make_filterable_combo(placeholder)
 
     @staticmethod
     def _apply_combo_filter(combo: QComboBox, filter_text: str) -> None:
-        all_items: list[str] = list(combo.property("_all_items") or [])
-        cur = combo.currentText()
-        needle = filter_text.strip().casefold()
-        filtered = [item for item in all_items if needle in item.casefold()] if needle else all_items
-        if cur and cur in all_items and cur not in filtered:
-            filtered = [cur] + filtered
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem("")
-        combo.addItems(filtered)
-        if cur and cur in filtered:
-            combo.setCurrentText(cur)
-        combo.blockSignals(False)
+        apply_combo_filter(combo, filter_text)
 
     @staticmethod
     def _combo(combo: QComboBox, names: list[str], selected: str = "") -> None:
-        combo.setProperty("_all_items", list(names))
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem("")
-        combo.addItems(names)
-        if selected in names:
-            combo.setCurrentText(selected)
-        combo.blockSignals(False)
+        populate_filterable_combo(combo, names, selected)
 
     def _refresh_mapping_key_combo(self) -> None:
         if self.mapping_data is None:

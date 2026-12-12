@@ -15,9 +15,11 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QMainWindow,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -961,3 +963,69 @@ def filter_vendor_breakdown_fields(
             continue
         eligible.append(col)
     return eligible
+
+
+def apply_combo_filter(combo: QComboBox, filter_text: str) -> None:
+    """Filter a QComboBox's stored `_all_items` case-insensitively while preserving selection."""
+    all_items: list[str] = list(combo.property("_all_items") or [])
+    cur = combo.currentText()
+    needle = filter_text.strip().casefold()
+    filtered = [item for item in all_items if needle in item.casefold()] if needle else all_items
+    if cur and cur in all_items and cur not in filtered:
+        filtered = [cur] + filtered
+    combo.blockSignals(True)
+    combo.clear()
+    combo.addItem("")
+    combo.addItems(filtered)
+    if cur and cur in filtered:
+        combo.setCurrentText(cur)
+    combo.blockSignals(False)
+
+
+def populate_filterable_combo(
+    combo: QComboBox,
+    names: list[str],
+    selected: str = "",
+    filter_edit: QLineEdit | None = None,
+) -> None:
+    """Populate a filterable QComboBox and re-apply any active filter query."""
+    clean_names = [str(n) for n in names]
+    combo.setProperty("_all_items", clean_names)
+    combo.blockSignals(True)
+    combo.clear()
+    combo.addItem("")
+    combo.addItems(clean_names)
+    if selected and selected in clean_names:
+        combo.setCurrentText(selected)
+    combo.blockSignals(False)
+    if filter_edit is not None and filter_edit.text().strip():
+        apply_combo_filter(combo, filter_edit.text())
+
+
+def make_filterable_combo(placeholder: str = "Filter...") -> tuple[QWidget, QLineEdit, QComboBox]:
+    """Create a non-squishing (QLineEdit + QComboBox) wrapper suitable for QFormLayout."""
+    wrap = QWidget()
+    wrap.setMinimumHeight(64)
+    wrap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    v = QVBoxLayout(wrap)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(4)
+
+    flt = QLineEdit()
+    flt.setPlaceholderText(placeholder)
+    flt.setClearButtonEnabled(True)
+    flt.setMinimumHeight(28)
+    flt.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    combo = QComboBox()
+    combo.setMinimumHeight(30)
+    combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(8)
+    combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    combo.setProperty("_all_items", [])
+
+    flt.textChanged.connect(lambda text, cb=combo: apply_combo_filter(cb, text))
+    v.addWidget(flt)
+    v.addWidget(combo)
+    return wrap, flt, combo
+

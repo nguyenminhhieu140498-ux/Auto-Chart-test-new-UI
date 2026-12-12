@@ -44,6 +44,12 @@ from PySide6.QtWidgets import (
 )
 
 from chart_viewer import ChartOptionsDialog, ChartPreviewView, UnitHighlightCard, figure_to_pixmap
+from bm_parser import (
+    detect_bm_structure,
+    get_bm_sheet_names,
+    parse_build_matrix_table1,
+    parse_build_matrix_table2,
+)
 from cosmetic_charts import (
     CHART_TYPES,
     SPEC_COLUMNS,
@@ -91,6 +97,8 @@ from ui_shared import (
     filter_vendor_breakdown_fields,
     fit_window_to_screen,
     get_current_theme,
+    make_filterable_combo,
+    populate_filterable_combo,
     set_app_theme,
     set_status_message,
 )
@@ -124,7 +132,10 @@ class AutoChartingWindow(QMainWindow):
         self.sheet_name: str = ""
         self.measurement_data: pd.DataFrame | None = None
         self.mapping_data: pd.DataFrame | None = None
+        self.bm_path: Path | None = None
         self.bm_data: pd.DataFrame | None = None
+        self._bm_config_col: str = ""
+        self._bm_structure: dict | None = None
         self.data: pd.DataFrame | None = None
         self.mapping_info: dict | None = None
         self._mapping_added_cols: set[str] = set()
@@ -304,24 +315,19 @@ class AutoChartingWindow(QMainWindow):
         self.grp_mapping = QGroupBox()
         f1 = QFormLayout(self.grp_mapping)
         f1.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        f1.setSpacing(7)
+        f1.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
+        f1.setSpacing(8)
         self.help_data = HelpBadge("", "", self)
         hdr_h1 = QHBoxLayout()
         hdr_h1.addStretch(1)
         hdr_h1.addWidget(self.help_data)
         f1.addRow(hdr_h1)
-        self.unit_key = QComboBox()
-        self.unit_key.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.unit_key.setMinimumContentsLength(6)
-        self.mapping_key = QComboBox()
-        self.mapping_key.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.mapping_key.setMinimumContentsLength(6)
-        for cb in (self.unit_key, self.mapping_key):
-            cb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.lbl_unit_key = QLabel()
-        self.lbl_mapping_key = QLabel()
-        f1.addRow(self.lbl_unit_key, self.unit_key)
-        f1.addRow(self.lbl_mapping_key, self.mapping_key)
+        unit_wrap, self.unit_key_filter, self.unit_key = make_filterable_combo("Filter measurement columns...")
+        map_wrap, self.mapping_key_filter, self.mapping_key = make_filterable_combo("Filter mapping columns...")
+        self.lbl_unit_key = QLabel("Measurement File — SN Column")
+        self.lbl_mapping_key = QLabel("Mapping List — SN Column")
+        f1.addRow(self.lbl_unit_key, unit_wrap)
+        f1.addRow(self.lbl_mapping_key, map_wrap)
 
         fuzzy_row = QHBoxLayout()
         self.fuzzy_enabled = QCheckBox()
@@ -335,6 +341,7 @@ class AutoChartingWindow(QMainWindow):
         f1.addRow(fuzzy_row)
 
         self.duplicate_mode = QComboBox()
+        self.duplicate_mode.setMinimumHeight(30)
         self.duplicate_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.duplicate_mode.setMinimumContentsLength(6)
         self.duplicate_mode.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -348,18 +355,43 @@ class AutoChartingWindow(QMainWindow):
         self.auto_map_btn.clicked.connect(self.run_mapping)
         f1.addRow(self.auto_map_btn)
 
-        # Build Matrix bridge controls
-        self.lbl_bm_config = QLabel()
-        self.bm_config_key = QComboBox()
-        self.bm_config_key.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.bm_config_key.setMinimumContentsLength(6)
-        self.bm_config_key.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        f1.addRow(self.lbl_bm_config, self.bm_config_key)
+        # Build Matrix bridge controls (2-part parser + searchable config selector)
+        self.lbl_bm_sheet = QLabel("Build Matrix — Sheet")
+        self.bm_sheet_combo = QComboBox()
+        self.bm_sheet_combo.setMinimumHeight(30)
+        self.bm_sheet_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.bm_sheet_combo.currentIndexChanged.connect(self._reload_build_matrix_from_selection)
+        f1.addRow(self.lbl_bm_sheet, self.bm_sheet_combo)
+
+        self.lbl_bm_mode = QLabel("Build Matrix — Mode")
+        self.bm_mode_combo = QComboBox()
+        self.bm_mode_combo.setMinimumHeight(30)
+        self.bm_mode_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.bm_mode_combo.addItem("Table 1 — Summary / Notes", "table1")
+        self.bm_mode_combo.addItem("Table 2 — Detailed BOM (Component → Vendor)", "table2")
+        self.bm_mode_combo.setCurrentIndex(1)
+        self.bm_mode_combo.currentIndexChanged.connect(self._reload_build_matrix_from_selection)
+        f1.addRow(self.lbl_bm_mode, self.bm_mode_combo)
+
+        self.lbl_bm_structure = QLabel("")
+        self.lbl_bm_structure.setObjectName("mutedLabel")
+        self.lbl_bm_structure.setWordWrap(True)
+        f1.addRow("", self.lbl_bm_structure)
+
+        self.lbl_bm_config = QLabel("Mapped Data — Config Column")
+        bm_cfg_wrap, self.bm_config_filter, self.bm_config_key = make_filterable_combo("Filter config columns...")
+        f1.addRow(self.lbl_bm_config, bm_cfg_wrap)
 
         self.btn_bridge_bm = QPushButton()
         self.btn_bridge_bm.setObjectName("accentSecondary")
         self.btn_bridge_bm.clicked.connect(self.run_build_matrix_bridge)
         f1.addRow(self.btn_bridge_bm)
+
+        self.btn_export_mapped_excel = QPushButton("Export Mapped Excel (.xlsx)")
+        self.btn_export_mapped_excel.setObjectName("accentSecondary")
+        self.btn_export_mapped_excel.setEnabled(False)
+        self.btn_export_mapped_excel.clicked.connect(self.export_mapped_excel)
+        f1.addRow(self.btn_export_mapped_excel)
         controls_layout.addWidget(self.grp_mapping)
 
         # Card 2: Vendor & Breakdown Filters (with keyword search + Mapping vendor-only filter)
@@ -884,8 +916,8 @@ class AutoChartingWindow(QMainWindow):
         self.grp_specs.setTitle(self._t("sec_specs"))
         self.grp_actions.setTitle(self._t("sec_actions"))
 
-        self.lbl_unit_key.setText(self._t("unit_key_data"))
-        self.lbl_mapping_key.setText(self._t("unit_key_mapping"))
+        self.lbl_unit_key.setText("Measurement File — SN Column")
+        self.lbl_mapping_key.setText("Mapping List — SN Column")
         self.fuzzy_enabled.setText(self._t("fuzzy_enable"))
         self.lbl_dup_mode.setText(self._t("duplicate_mode"))
         cur_dup = self.duplicate_mode.currentData()
@@ -900,7 +932,7 @@ class AutoChartingWindow(QMainWindow):
         self.duplicate_mode.blockSignals(False)
 
         self.auto_map_btn.setText(self._t("auto_map_btn"))
-        self.lbl_bm_config.setText(self._t("bm_config_key"))
+        self.lbl_bm_config.setText("Mapped Data — Config Column")
         self.btn_bridge_bm.setText(self._t("bm_bridge_btn"))
 
         self.lbl_vendor_field.setText(self._t("vendor_field"))
@@ -1128,12 +1160,6 @@ class AutoChartingWindow(QMainWindow):
             path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_meas"), "", "Excel (*.xlsx *.xlsm)")
             if not path:
                 return
-            template, ok = QInputDialog.getItem(
-                self, self._t("dlg_select_template"), self._t("dlg_template_prompt"),
-                ["Fleet Data - PE Format", "Fleet Data - Insight Raw"], 0, False,
-            )
-            if not ok:
-                return
             sheets = pd.ExcelFile(path).sheet_names
             dialog = MultiSheetDialog(sheets, self._lang, self)
             if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -1142,19 +1168,17 @@ class AutoChartingWindow(QMainWindow):
             if not chosen:
                 return
 
-            header_row = None
-            if template == "Fleet Data - Insight Raw":
-                preview_rows, suggested = preview_insight_raw_rows(path, chosen[0], max_rows=50, max_cols=30)
-                hdr_dialog = InsightHeaderDialog(
-                    preview_rows,
-                    suggested,
-                    self._lang,
-                    self,
-                    load_more_cb=lambda n: preview_insight_raw_rows(path, chosen[0], max_rows=n, max_cols=30)[0],
-                )
-                if hdr_dialog.exec() != QDialog.DialogCode.Accepted:
-                    return
-                header_row = hdr_dialog.header_row()
+            preview_rows, suggested = preview_insight_raw_rows(path, chosen[0], max_rows=50, max_cols=30)
+            hdr_dialog = InsightHeaderDialog(
+                preview_rows,
+                suggested,
+                self._lang,
+                self,
+                load_more_cb=lambda n: preview_insight_raw_rows(path, chosen[0], max_rows=n, max_cols=30)[0],
+            )
+            if hdr_dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            header_row = hdr_dialog.header_row()
 
             if len(chosen) > 1 and QMessageBox.question(
                 self, self._t("dlg_select_sheets_title"), self._t("dlg_multi_sheets_q", count=len(chosen)),
@@ -1163,16 +1187,12 @@ class AutoChartingWindow(QMainWindow):
                 return
 
             for sheet in chosen:
-                if template == "Fleet Data - PE Format":
-                    frame, limits, skipped = self._read_measurement(path, sheet)
-                else:
-                    frame, limits = read_insight_raw_sheet(path, sheet, header_row, return_limits=True)
-                    skipped = 0
+                frame, limits = read_insight_raw_sheet(path, sheet, header_row, return_limits=True)
                 if len(chosen) == 1:
-                    self._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=skipped)
+                    self._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=0)
                 else:
                     child = AutoChartingWindow(language=self._lang)
-                    child._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=skipped)
+                    child._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=0)
                     child.show()
                     self._child_windows.append(child)
         except Exception as exc:
@@ -1195,6 +1215,7 @@ class AutoChartingWindow(QMainWindow):
         self._bm_added_cols = set()
         self._sheet_limits = dict(limits or {})
         self.btn_auto_fill_specs.setVisible(bool(self._sheet_limits))
+        self.btn_export_mapped_excel.setEnabled(True)
         self.data_label.setText(f"{path.name} — {sheet} ({len(frame):,})")
         self._selected_column_set.clear()
         self._refresh_controls()
@@ -1224,15 +1245,41 @@ class AutoChartingWindow(QMainWindow):
             path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_bm"), "", "Excel (*.xlsx *.xlsm)")
             if not path:
                 return
-            sheets = pd.ExcelFile(path).sheet_names
+            self.bm_path = Path(path)
+            sheets = get_bm_sheet_names(path)
             default_idx = next((i for i, s in enumerate(sheets) if s.strip().casefold() == "fatp"), 0)
-            sheet = sheets[0]
-            if len(sheets) > 1:
-                sheet, ok = QInputDialog.getItem(self, self._t("dlg_open_bm"), "Sheet:", sheets, default_idx, False)
-                if not ok:
-                    return
-            self.bm_data = read_build_matrix_sheet(path, sheet)
-            self.bm_label.setText(f"{Path(path).name} — {sheet} ({len(self.bm_data)})")
+            self.bm_sheet_combo.blockSignals(True)
+            self.bm_sheet_combo.clear()
+            self.bm_sheet_combo.addItems(sheets)
+            if 0 <= default_idx < len(sheets):
+                self.bm_sheet_combo.setCurrentIndex(default_idx)
+            self.bm_sheet_combo.blockSignals(False)
+            self._reload_build_matrix_from_selection()
+        except Exception as exc:
+            self._error(str(exc))
+
+    def _reload_build_matrix_from_selection(self, *_) -> None:
+        if self.bm_path is None or not self.bm_sheet_combo.currentText():
+            return
+        try:
+            path = str(self.bm_path)
+            sheet = self.bm_sheet_combo.currentText()
+            mode = self.bm_mode_combo.currentData() or "table2"
+            struct = detect_bm_structure(path, sheet)
+            self._bm_structure = struct
+            if mode == "table1":
+                bm_df, cfg_col, meta = parse_build_matrix_table1(path, sheet)
+            else:
+                bm_df, cfg_col, meta = parse_build_matrix_table2(path, sheet)
+            self.bm_data = bm_df
+            self._bm_config_col = cfg_col or "Config"
+            self.bm_label.setText(f"{self.bm_path.name} — {sheet} ({len(bm_df)})")
+            t1_n = len(struct.get("table1_attributes", []))
+            t2_n = len(struct.get("table2_components", []))
+            n_cfg = len(struct.get("configs", []))
+            self.lbl_bm_structure.setText(
+                f"Sheet '{sheet}' | Table 1: {t1_n} attr rows × {n_cfg} configs | Table 2: {t2_n} components × {n_cfg} configs"
+            )
             self._refresh_bm_config_combo()
             self._progress(100, self._t("status_bm_loaded", rows=len(self.bm_data), cols=len(self.bm_data.columns)))
         except Exception as exc:
@@ -1241,13 +1288,7 @@ class AutoChartingWindow(QMainWindow):
     # ── Controls & Filters ──────────────────────────────────────────────────
     @staticmethod
     def _combo(combo: QComboBox, names: list[str], selected: str = "") -> None:
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem("")
-        combo.addItems(names)
-        if selected in names:
-            combo.setCurrentText(selected)
-        combo.blockSignals(False)
+        populate_filterable_combo(combo, names, selected)
 
     def _refresh_mapping_key_combo(self) -> None:
         if self.mapping_data is None:
@@ -1454,7 +1495,12 @@ class AutoChartingWindow(QMainWindow):
             return
         try:
             cfg_col = self.bm_config_key.currentText() or detect_config_column(self.data)
-            self.data, bm_info = map_build_matrix(self.data, self.bm_data, data_config_col=cfg_col)
+            self.data, bm_info = map_build_matrix(
+                self.data,
+                self.bm_data,
+                data_config_col=cfg_col,
+                bm_config_col=self._bm_config_col or None,
+            )
             self._bm_added_cols |= set(bm_info.get("bm_columns", []))
             self._refresh_controls()
             self._progress(
@@ -1467,6 +1513,21 @@ class AutoChartingWindow(QMainWindow):
                     cols=len(bm_info["bm_columns"]),
                 ),
             )
+        except Exception as exc:
+            self._error(str(exc))
+
+    def export_mapped_excel(self) -> None:
+        if self.data is None or self.data.empty:
+            self._error("Load measurement data first.")
+            return
+        default_name = f"{self.workbook_path.stem}_mapped.xlsx" if self.workbook_path else "mapped_data.xlsx"
+        path, _ = QFileDialog.getSaveFileName(self, "Export Mapped Excel", default_name, "Excel (*.xlsx)")
+        if not path:
+            return
+        try:
+            out = self.data.copy()
+            out.to_excel(path, index=False)
+            self._progress(100, f"Exported mapped Excel ({len(out):,} rows) -> {Path(path).name}")
         except Exception as exc:
             self._error(str(exc))
 
@@ -2003,7 +2064,10 @@ class AutoChartingWindow(QMainWindow):
     def start_over(self) -> None:
         self.measurement_data = None
         self.mapping_data = None
+        self.bm_path = None
         self.bm_data = None
+        self._bm_config_col = ""
+        self._bm_structure = None
         self.data = None
         self.mapping_info = None
         self._mapping_added_cols = set()
@@ -2027,8 +2091,12 @@ class AutoChartingWindow(QMainWindow):
         self.data_label.setText(self._t("meas_not_loaded"))
         self.mapping_label.setText(self._t("mapping_optional"))
         self.bm_label.setText(self._t("bm_optional"))
-        for combo in (self.unit_key, self.mapping_key, self.bm_config_key, self.vendor_column, self.facet_column):
+        for combo in (self.unit_key, self.mapping_key, self.bm_config_key, self.bm_sheet_combo, self.vendor_column, self.facet_column):
             combo.clear()
+        self.lbl_bm_structure.setText("")
+        self.btn_export_mapped_excel.setEnabled(False)
+        for flt in (self.unit_key_filter, self.mapping_key_filter, self.bm_config_filter):
+            flt.clear()
         for lst in (self.vendor_values, self.facet_values, self.columns):
             lst.clear()
         self.vendor_field_search.clear()

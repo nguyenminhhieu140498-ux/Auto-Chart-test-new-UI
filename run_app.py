@@ -34,6 +34,7 @@ REQUIRED_MODULES = (
     "PySide6",
     "pandas",
     "openpyxl",
+    "xlrd",
     "numpy",
     "matplotlib",
     "rapidfuzz",
@@ -227,6 +228,57 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _has_pip(python_cmd: list[str]) -> bool:
+    try:
+        subprocess.run(
+            python_cmd + ["-m", "pip", "--version"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=15,
+        )
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _install_dependencies(python_cmd: list[str], *, upgrade: bool = False) -> None:
+    """Install requirements via pip (bootstrapping ensurepip if needed) or uv."""
+    if not _has_pip(python_cmd):
+        subprocess.run(
+            python_cmd + ["-m", "ensurepip", "--upgrade"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    if _has_pip(python_cmd):
+        if upgrade:
+            subprocess.run(
+                python_cmd + ["-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "pip"],
+                cwd=ROOT,
+                check=True,
+            )
+        subprocess.run(
+            python_cmd + ["-m", "pip", "install", "--disable-pip-version-check", "--prefer-binary", "-r", str(REQUIREMENTS)],
+            cwd=ROOT,
+            check=True,
+        )
+        return
+
+    uv_exe = shutil.which("uv")
+    if uv_exe:
+        cmd = [uv_exe, "pip", "install", "--python", python_cmd[0]]
+        if upgrade:
+            cmd.append("--upgrade")
+        cmd.extend(["-r", str(REQUIREMENTS)])
+        subprocess.run(cmd, cwd=ROOT, check=True)
+        return
+
+    raise subprocess.CalledProcessError(1, python_cmd + ["-m", "pip"])
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if not APP.is_file() or not REQUIREMENTS.is_file():
@@ -242,21 +294,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     python_cmd, py_ver, stamp_file = env
 
-    need_install = args.reinstall or args.upgrade or not dependencies_ready(python_cmd, py_ver, stamp_file)
-    if need_install:
+    ready = not args.reinstall and not args.upgrade and dependencies_ready(python_cmd, py_ver, stamp_file)
+    if not ready and not args.reinstall and not args.upgrade and _imports_ready(python_cmd):
+        write_dependency_stamp(py_ver, stamp_file)
+        ready = True
+
+    if not ready:
         print("Installing app dependencies (first run requires Internet)...")
         try:
-            if args.upgrade:
-                subprocess.run(
-                    python_cmd + ["-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "pip"],
-                    cwd=ROOT,
-                    check=True,
-                )
-            subprocess.run(
-                python_cmd + ["-m", "pip", "install", "--disable-pip-version-check", "--prefer-binary", "-r", str(REQUIREMENTS)],
-                cwd=ROOT,
-                check=True,
-            )
+            _install_dependencies(python_cmd, upgrade=args.upgrade)
             if not _imports_ready(python_cmd):
                 print("Dependencies installed, but core module verification failed.", file=sys.stderr)
                 return 1

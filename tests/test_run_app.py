@@ -42,3 +42,24 @@ def test_ensure_environment_uses_active_virtualenv(tmp_path, monkeypatch):
     assert cmd == [run_app.sys.executable]
     assert ver == (3, 12)
     assert stamp == Path(tmp_path) / run_app.STAMP_FILENAME
+
+
+def test_main_check_skips_pip_when_imports_already_ready(tmp_path, monkeypatch):
+    app = tmp_path / "auto_charting_app.py"
+    req = tmp_path / "requirements.txt"
+    app.write_text("pass\n", encoding="utf-8")
+    req.write_text("PySide6>=6.7,<7\n", encoding="utf-8")
+    stamp = tmp_path / run_app.STAMP_FILENAME
+
+    monkeypatch.setattr(run_app, "APP", app)
+    monkeypatch.setattr(run_app, "REQUIREMENTS", req)
+    monkeypatch.setattr(run_app, "ensure_environment", lambda **_kw: (["python"], (3, 12), stamp))
+    monkeypatch.setattr(run_app, "_imports_ready", lambda _cmd: True)
+    monkeypatch.setattr(
+        run_app,
+        "_install_dependencies",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not invoke pip when imports work")),
+    )
+
+    assert run_app.main(["--check"]) == 0
+    assert stamp.is_file()

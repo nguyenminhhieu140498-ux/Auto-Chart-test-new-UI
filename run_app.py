@@ -219,7 +219,7 @@ def ensure_environment(*, isolated: bool = False, reinstall: bool = False, upgra
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Launch Auto Charting for Cosmetic Data.")
+    parser = argparse.ArgumentParser(description="Launch Auto Chart - test new UI.")
     parser.add_argument("--check", action="store_true", help="Verify environment and dependencies without opening the UI.")
     parser.add_argument("--reinstall", action="store_true", help="Reinstall dependencies from requirements.txt.")
     parser.add_argument("--upgrade", action="store_true", help="Upgrade pip and reinstall dependencies.")
@@ -253,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
                     check=True,
                 )
             subprocess.run(
-                python_cmd + ["-m", "pip", "install", "--disable-pip-version-check", "-r", str(REQUIREMENTS)],
+                python_cmd + ["-m", "pip", "install", "--disable-pip-version-check", "--prefer-binary", "-r", str(REQUIREMENTS)],
                 cwd=ROOT,
                 check=True,
             )
@@ -275,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Environment check passed.")
         return 0
 
-    print("Starting Auto Charting for Cosmetic Data...")
+    print("Starting Auto Chart - test new UI...")
     try:
         return subprocess.run(python_cmd + [str(APP)], cwd=ROOT, check=False).returncode
     except OSError as exc:

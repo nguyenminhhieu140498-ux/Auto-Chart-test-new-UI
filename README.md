@@ -38,13 +38,16 @@ Cross-platform desktop application (**Windows** and **macOS**) featuring a **JMP
 
 ## Quick Start from GitHub ZIP (Windows & macOS — No `.app` or `.dmg` Required)
 
-**Requirements:**
-- **Python 3.10–3.15** installed (Python 3.12 recommended; Python 3.16+ is not yet supported by PySide6).
-- **Internet connection on the first run only** to install packages from `requirements.txt` (all subsequent launches run offline).
+### Requirements (Python Version & OS)
+- **Supported Python:** **Python 3.10 – 3.15 (64-bit)**.
+  - **Recommended:** **Python 3.12 (64-bit)**.
+  - **Not supported:** Python **3.16+** (PySide6 does not yet provide wheels for 3.16) or 32-bit Python.
+- **OS:** Windows 10/11 (64-bit) or macOS 12+ (Apple Silicon `arm64` / Intel `x86_64`).
+- **Network:** Internet connection is required **on the first run only** to install packages into `.venv` (`PySide6`, `pandas`, `numpy`, `matplotlib`, `openpyxl`, `xlrd`, `rapidfuzz`, `python-pptx`, `Pillow`, `pytest`). All subsequent launches run offline.
 
 ### 1. Download & Extract
 1. Click **Code → Download ZIP** on GitHub and extract the folder (the folder containing `run_app.py`).
-2. Open **PowerShell / Command Prompt** (Windows) or **Terminal** (macOS) inside that extracted folder.
+2. Either double-click **`start_windows.bat`** (Windows) / **`start_macos.command`** (macOS), **OR** open **PowerShell / Command Prompt** (Windows) or **Terminal** (macOS) inside that extracted folder and run the command below.
 
 ### 2. Run Directly (Automatic `.venv` Setup)
 
@@ -96,7 +99,7 @@ If you want to package a standalone installer that does not require Python on re
   ```bash
   ./build_macos.sh
   ```
-  Produces `dist/Auto-Charting-for-Cosmetic-Data-v2.4.0-macOS-arm64.dmg` (Apple Silicon) or `...-x86_64.dmg` (Intel). Optional signing/notarization uses `MACOS_SIGN_IDENTITY` and `MACOS_NOTARY_PROFILE`.
+  Produces `dist/Auto-Chart-test-new-UI-v2.9.0-macOS-arm64.dmg` (Apple Silicon) or `...-x86_64.dmg` (Intel). Optional signing/notarization uses `MACOS_SIGN_IDENTITY` and `MACOS_NOTARY_PROFILE`.
 - **Windows (`.exe` & portable `.zip`):**
   ```bat
   build_windows.bat

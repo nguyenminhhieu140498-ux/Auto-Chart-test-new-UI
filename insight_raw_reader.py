@@ -134,6 +134,26 @@ def read_insight_raw_sheet(file_path, sheet_name, header_row=2, *, return_limits
     data = data.loc[keep].copy()
     data.columns = column_names
     cleaned = data.reset_index(drop=True)
+    for col in cleaned.columns:
+        series = cleaned[col]
+        if pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series) or pd.api.types.is_numeric_dtype(series):
+            continue
+        non_null = series.dropna()
+        if non_null.empty:
+            continue
+        s_str = non_null.astype(str).str.strip()
+        non_empty = s_str[s_str != ""]
+        if non_empty.empty:
+            continue
+        if any(
+            (len(v) > 1 and v.startswith("0") and not v.startswith("0."))
+            or (len(v) > 2 and v.startswith("-0") and not v.startswith("-0."))
+            for v in non_empty.iloc[:200]
+        ):
+            continue
+        parsed = pd.to_numeric(non_empty, errors="coerce")
+        if parsed.notna().sum() / len(non_empty) >= 0.85 and parsed.notna().sum() > 0:
+            cleaned[col] = pd.to_numeric(series, errors="coerce")
     if return_limits:
         return cleaned, limits_by_col
     return cleaned

@@ -872,17 +872,6 @@ class JMPLauncherWindow(QMainWindow):
                 fail_mask = None
             df_out = deduplicate_units(df_out, sn_col, dup_mode, fail_mask)
 
-        raw_cols = set(self.measurement_data.columns) if self.measurement_data is not None else set()
-        column_sources: dict[str, str] = {}
-        for c in df_out.columns:
-            cs = str(c)
-            if cs in self._bm_added_cols:
-                column_sources[cs] = "BM"
-            elif cs in self._mapping_added_cols:
-                column_sources[cs] = "ML"
-            elif cs in raw_cols:
-                column_sources[cs] = "Raw"
-
         table_name = self.sheet_name or (self.workbook_path.stem if self.workbook_path else "Data Table")
         source_info = f"{self.workbook_path.name} — {self.sheet_name}" if self.workbook_path else ""
         return JMPDataTableModel(
@@ -891,7 +880,6 @@ class JMPLauncherWindow(QMainWindow):
             source_info=source_info,
             specs_by_col=specs_by_col,
             sn_column=sn_col,
-            column_sources=column_sources,
         )
 
     def open_data_table(self) -> None:

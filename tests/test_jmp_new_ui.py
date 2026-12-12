@@ -970,8 +970,10 @@ def test_v30_column_sources_prefixes_and_clean_export(qapp, tmp_path, monkeypatc
         sn_column="SN",
         column_sources={"Gap_Top": "ML", "Vendor": "BM"},
     )
-    assert model.display_column_name("Gap_Top") == "ML: Gap_Top"
-    assert model.display_column_name("Vendor") == "BM: Vendor"
+    assert model.display_column_name("Gap_Top") == "Gap_Top"
+    assert model.display_column_name("Vendor") == "Vendor"
+    assert model.display_column_name("ML: Gap_Top") == "Gap_Top"
+    assert model.display_column_name("BM: Vendor") == "Vendor"
     assert model.display_column_name("SN") == "SN"
 
     clean_df = model.export_dataframe()
@@ -991,8 +993,55 @@ def test_v30_column_sources_prefixes_and_clean_export(qapp, tmp_path, monkeypatc
     win.close()
 
 
+def test_v30_numeric_object_columns_stay_numeric_in_data_table(qapp, tmp_path):
+    from insight_raw_reader import read_insight_raw_sheet
+    from jmp_models import JMPDataTableModel
+
+    # 1) Object-dtype measurement columns in JMPDataTableModel stay Numeric
+    df_obj = pd.DataFrame(
+        {
+            "SN": pd.Series(["00123", "00456", "00789"], dtype=object),
+            "Code": pd.Series(["0089E3", "0089E4", "0089E5"], dtype=object),
+            "Gap_A": pd.Series(["0.12", "0.18", None], dtype=object),
+            "Gap_B": pd.Series([0.05, 0.08, -0.02], dtype=object),
+            "Vendor": pd.Series(["FX", "EVW", "FX"], dtype=object),
+        }
+    )
+    model = JMPDataTableModel(df=df_obj, name="ObjTest", sn_column="SN")
+    assert model.column_types["Gap_A"] == "Numeric"
+    assert model.column_types["Gap_B"] == "Numeric"
+    assert model.column_types["SN"] == "Character"
+    assert model.column_types["Code"] == "Character"
+    assert model.column_types["Vendor"] == "Character"
+    assert pd.api.types.is_numeric_dtype(model.df["Gap_A"])
+    assert pd.api.types.is_numeric_dtype(model.df["Gap_B"])
+
+    # 2) read_insight_raw_sheet coerces measurement columns to numeric dtype
+    wb_path = tmp_path / "insight_obj.xlsx"
+    raw_df = pd.DataFrame(
+        [
+            ["Meta", "", "", "", ""],
+            ["Site", "Station", "SN", "30AA", "30AB"],
+            ["Upper Limit", "", "", 0.5, 0.5],
+            ["Lower Limit", "", "", -0.5, -0.5],
+            ["S1", "F1", "SN001", 0.11, "0.21"],
+            ["S1", "F1", "SN002", 0.15, "0.25"],
+        ]
+    )
+    with pd.ExcelWriter(wb_path, engine="openpyxl") as writer:
+        raw_df.to_excel(writer, sheet_name="Sheet1", header=False, index=False)
+
+    cleaned, limits = read_insight_raw_sheet(str(wb_path), "Sheet1", header_row=2, return_limits=True)
+    assert pd.api.types.is_numeric_dtype(cleaned["30AA"])
+    assert pd.api.types.is_numeric_dtype(cleaned["30AB"])
+    m2 = JMPDataTableModel(df=cleaned, specs_by_col=limits, sn_column="SN")
+    assert m2.column_types["30AA"] == "Numeric"
+    assert m2.column_types["30AB"] == "Numeric"
+    assert m2.column_types["SN"] == "Character"
+
+
 def test_v30_set_column_type_numeric_character_and_signal(qapp):
-    df = pd.DataFrame({"SN": ["S1", "S2", "S3"], "Code": ["10", "20", "30"], "Val": [1.5, 2.5, 3.5]})
+    df = pd.DataFrame({"SN": ["S1", "S2", "S3"], "Code": ["010", "020", "030"], "Val": [1.5, 2.5, 3.5]})
     model = JMPDataTableModel(df=df, name="TypeConvert", sn_column="SN")
     assert model.column_types["Code"] == "Character"
     assert model.column_types["Val"] == "Numeric"

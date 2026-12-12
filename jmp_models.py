@@ -8,6 +8,40 @@ import pandas as pd
 from PySide6.QtCore import QObject, Signal
 
 
+def _coerce_numeric_series_if_applicable(series: pd.Series) -> tuple[pd.Series, bool]:
+    """Coerce an object/string series to numeric when >=85% of non-empty values are valid numbers.
+
+    Preserves leading-zero code strings (e.g. '00123') and bool/datetime columns as non-numeric.
+    """
+    if pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+        return series, False
+    if pd.api.types.is_numeric_dtype(series):
+        return series, True
+
+    non_null = series.dropna()
+    if non_null.empty:
+        return series, False
+    s_str = non_null.astype(str).str.strip()
+    non_empty = s_str[s_str != ""]
+    if non_empty.empty:
+        return series, False
+
+    for val in non_empty.iloc[:200]:
+        if (len(val) > 1 and val.startswith("0") and not val.startswith("0.")) or (
+            len(val) > 2 and val.startswith("-0") and not val.startswith("-0.")
+        ):
+            return series, False
+
+    parsed = pd.to_numeric(non_empty, errors="coerce")
+    finite_count = int(np.isfinite(parsed.to_numpy(dtype=float, na_value=np.nan)).sum())
+    if finite_count == 0:
+        return series, False
+    if finite_count / len(non_empty) >= 0.85:
+        coerced = pd.to_numeric(series, errors="coerce")
+        return coerced, True
+    return series, False
+
+
 def _detect_column_type(series: pd.Series) -> str:
     """Return 'Numeric' for numeric non-bool series, else 'Character'."""
     if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
@@ -75,8 +109,15 @@ class JMPDataTableModel(QObject):
             col_name = str(col)
             if col_name in provided_types:
                 self.column_types[col_name] = provided_types[col_name]
-            else:
+            elif col_name == self.sn_column:
                 self.column_types[col_name] = _detect_column_type(self.df[col])
+            else:
+                coerced, is_num = _coerce_numeric_series_if_applicable(self.df[col])
+                if is_num:
+                    self.df[col] = coerced
+                    self.column_types[col_name] = "Numeric"
+                else:
+                    self.column_types[col_name] = "Character"
 
         self.column_sources: dict[str, str] = (
             {str(k): str(v) for k, v in column_sources.items()}
@@ -149,13 +190,8 @@ class JMPDataTableModel(QObject):
         return col
 
     def display_column_name(self, col: str) -> str:
-        """Return display column name with 'ML: ' / 'BM: ' / 'Raw: ' prefix if set in column_sources."""
-        if col.startswith(("ML: ", "BM: ", "Raw: ")):
-            return col
-        src = self.column_sources.get(col, "")
-        if src in ("ML", "BM", "Raw"):
-            return f"{src}: {col}"
-        return col
+        """Return clean unprefixed column name for UI display."""
+        return self.strip_source_prefix(str(col))
 
     def export_dataframe(self, active_only: bool = False) -> pd.DataFrame:
         """Return a copy of df with guaranteed clean unprefixed column names."""

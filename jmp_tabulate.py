@@ -793,6 +793,7 @@ class JMPTabulateWindow(QMainWindow):
             col_groups = [((), df)]
 
         target_measures: list[str | None] = list(measure_cols) if measure_cols else [None]
+        col_group_banner = (" / ".join(col_group_cols),) if col_group_cols else ()
         col_leaves: list[tuple[tuple[str, ...], pd.DataFrame, str | None, str]] = []
         for c_key, c_df in col_groups:
             c_tuple = c_key if isinstance(c_key, tuple) else (c_key,)
@@ -800,7 +801,7 @@ class JMPTabulateWindow(QMainWindow):
             for m_col in target_measures:
                 m_labels = (m_col,) if m_col is not None else ()
                 for stat in stats:
-                    header_tuple = c_labels + m_labels + (stat,)
+                    header_tuple = col_group_banner + c_labels + m_labels + (stat,)
                     col_leaves.append((header_tuple, c_df, m_col, stat))
 
         def _group_n(g_df: pd.DataFrame) -> float:

@@ -1117,8 +1117,14 @@ def test_v30_tabulate_render_pixmap_and_copy_image(qapp):
     tab = JMPTabulateWindow(model)
     tab.show()
     tab.row_drop_zone.set_entries([("col", "Vendor")])
-    tab.col_drop_zone.set_entries([("stat", "N"), ("stat", "Mean")])
+    tab.col_drop_zone.set_entries([("col", "Config"), ("stat", "N"), ("stat", "% of Total")])
     qapp.processEvents()
+
+    # Top column-name header row shows 'Config' merged across its value columns above stats
+    assert tab.result_table.item(0, 1) is not None
+    assert tab.result_table.item(0, 1).text() == "Config"
+    assert tab.result_table.columnSpan(0, 1) == tab.result_table.columnCount() - 1
+    assert tab.result_table.rowSpan(0, 0) == 3
 
     pix = tab.render_table_pixmap()
     assert not pix.isNull()

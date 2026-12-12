@@ -1,8 +1,8 @@
-# Auto Chart - test new UI (v2.8.0)
+# Auto Chart - test new UI (v2.9.0)
 
 Cross-platform desktop application (**Windows** and **macOS**) featuring a **JMP-style Multi-Window Workspace** for cosmetic measurement analysis, unit-to-vendor mapping, Build Matrix bridging, interactive Data Table & Stack transformations, Tabulate summary tables, Drag & Drop Graph Builder, Top Sub vs FATP fleet comparison, BC/TC 2D & 3D Scan Flatness Heatmap visualization, and WYSIWYG Excel / PDF / PPTX report exports.
 
-## JMP-Style Multi-Window Workflow (v2.8.0)
+## JMP-Style Multi-Window Workflow (v2.9.0)
 
 1. **Unit Mapping Launcher (`jmp_launcher.py`):**
    - Clean, spacious entry workspace with full SN + Build Matrix Config mapping (PE Format & Insight Raw header dialog, exact & fuzzy match, unit deduplication, color-coded status bar, and automatic spec extraction from raw sheet limit rows).
@@ -14,7 +14,7 @@ Cross-platform desktop application (**Windows** and **macOS**) featuring a **JMP
 4. **Drag & Drop Graph Builder (`jmp_graph_builder.py`, `jmp_icons.py`, `jmp_local_filter.py` & `jmp_axis_dialog.py`) & Tabulate (`jmp_tabulate.py`):**
    - Exact JMP Graph Builder layout (`▾ Graph Builder`, `Undo`, `Start Over`, `Done`, 16 element icon toggles, left `Columns` + element properties, `Group X`/`Wrap`/`Overlay`/`Y`/`Group Y`/`Color`/`Size`/`Interval`/`Map Shape`/`X`/`Freq`/`Page` drop zones, and right-side Legend).
    - **JMP Top-Right Toolbar & Custom Tool Cursors:** Includes `Reset View`, `Selection` (with clipboard copy), `Grabber` (pan/zoom), `Show Data Table` (raises source Data Table), custom `QCursor` per active tool, and **Local Data Filter** with live per-card value search and AND/OR multi-column filtering.
-   - **Publication-Grade JMP Rendering & Tabulate:** Non-overlapping adaptive X ticks, multi-spec per-segment `USL`/`LSL`/`Nominal` labels, Caption Box `"Mean"` rendered inside the plot frame, double-click inline rename for chart/axis titles, crisp JMP Box Plots with small adaptive outliers, Group X/Y faceted beige headers, drag-out-to-delete variable pills, direct axis drag pan/zoom + double-click **Axis Settings** (`Scale`, `Tick/Bin Increment`, `Axis Label Row`, `Reference Lines` & shaded `Allow Ranges` Spec Zones, live `Preview`), hover tooltip, 2-way canvas brush/click selection sync, **Done** presentation mode, nested multi-level **Tabulate** pivot table with merged headers & `All` total row, and `PNG / PDF / PPTX / Excel` export.
+   - **Publication-Grade JMP Rendering & Tabulate:** 100% non-overlapping X-axis & Per-Factor Mean labels with smart geometry-driven rotation (`0°`/`38°`/`90°`) and panel-adaptive font scaling, scaled edge-safe multi-spec `USL`/`LSL`/`Nominal` labels, Caption Box `"Mean"` rendered inside the plot frame, double-click inline rename for chart/axis titles, crisp JMP Box Plots with small adaptive outliers, Group X/Y faceted beige headers, drag-out-to-delete variable pills, direct axis drag pan/zoom + double-click **Axis Settings** (`Scale`, `Tick/Bin Increment`, `Axis Label Row`, `Reference Lines` & shaded `Allow Ranges` Spec Zones, live `Preview`), hover tooltip, 2-way canvas brush/click selection sync, **Done** presentation mode, exact JMP **Tabulate** UI with interactive row/column resizing, nested multi-level merged headers, `All` total row, merged multi-level Excel export (with no Vendor Commonality clutter), and `PNG / PDF / PPTX / Excel` export.
 5. **Top Sub vs FATP & Flatness Heatmap Integration:**
    - **Top Sub vs FATP** includes an **"Open in JMP Table / Graph Builder"** toolbar button to send paired TopSub + FATP data and specs directly into the JMP Data Table & Graph Builder workflow.
 

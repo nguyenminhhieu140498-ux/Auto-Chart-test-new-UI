@@ -1292,6 +1292,21 @@ class JMPGraphBuilderWindow(QMainWindow):
                         x_pos = x_hi if rl.label_axis_side == "Opposite" else x_lo
                         ax.text(x_pos, rl.value, f" {rl.label} ", color=rl.label_color, fontsize=7.8, va="bottom", ha=ha, zorder=8)
 
+    @staticmethod
+    def _compute_label_layout(n_items: int, panel_w_in: float, max_chars: int) -> tuple[float, float]:
+        slot_pt = (panel_w_in * 72.0) / max(1, n_items)
+        horiz_w = max_chars * 4.6 + 4.0
+        if slot_pt >= horiz_w:
+            angle = 0.0
+            font_pt = min(8.2, max(6.2, slot_pt / max(3.5, max_chars * 0.72)))
+        elif slot_pt >= 10.5:
+            angle = 38.0
+            font_pt = min(7.4, max(5.2, slot_pt * 0.52))
+        else:
+            angle = 90.0
+            font_pt = min(7.0, max(4.2, slot_pt * 0.80))
+        return angle, font_pt
+
     def _draw_caption_box(
         self,
         ax,
@@ -1330,31 +1345,31 @@ class JMPGraphBuilderWindow(QMainWindow):
         if per_factor and x_categories and x_col and x_col in sub.columns:
             stat_vals = np.array([_calc_stat(sub.loc[sub[x_col].astype(str) == c, y_col]) for c in x_categories], dtype=float)
             n_pts = len(x_categories)
+            fig_w = float(self.figure.get_figwidth())
+            panel_w_in = fig_w / max(1, n_cols_grid)
+            angle, fs = self._compute_label_layout(n_pts, panel_w_in, max_chars=dec + 3)
+
             locked_y = self._y_axis_settings.minimum is not None or self._y_axis_settings.maximum is not None
-            if not locked_y:
+            if not locked_y and not any(getattr(a, "_caption_ylim_padded", False) for a in ax.get_shared_y_axes().get_siblings(ax)):
                 y_lo, y_hi = ax.get_ylim()
                 y_span = max(1e-9, y_hi - y_lo)
+                headroom = 0.24 if angle >= 85.0 else (0.18 if angle > 0.0 else 0.12)
                 if ypos_mode == "Bottom":
-                    ax.set_ylim(y_lo - y_span * 0.11, y_hi)
+                    ax.set_ylim(y_lo - y_span * headroom, y_hi)
                 else:
-                    ax.set_ylim(y_lo, y_hi + y_span * 0.11)
-
-            max_labels = max(8, int(round(32 / max(1, n_cols_grid * 0.72))))
-            step = 1 if n_pts <= max_labels else max(2, int(np.ceil(n_pts / max_labels)))
-            base_fs = 7.2 if n_pts <= 18 else (6.3 if n_pts <= 30 else 5.5)
-            if n_cols_grid >= 2:
-                base_fs = max(5.0, base_fs - 0.7)
+                    ax.set_ylim(y_lo, y_hi + y_span * headroom)
+                ax._caption_ylim_padded = True
 
             y_ax = 0.985 if ypos_mode == "Top" else 0.02
             va = "top" if ypos_mode == "Top" else "bottom"
-            ha = {"Left": "left", "Right": "right"}.get(xpos_mode, "center")
+            if angle >= 85.0:
+                ha = "center"
+            elif angle > 0.0:
+                ha = "right" if ypos_mode == "Top" else "left"
+            else:
+                ha = {"Left": "left", "Right": "right"}.get(xpos_mode, "center")
             x_trans = ax.get_xaxis_transform()
-            x_lo, x_hi = ax.get_xlim()
-            x_span = x_hi - x_lo
-            for i in range(0, n_pts, step):
-                x_frac = (float(i) - x_lo) / x_span if abs(x_span) > 1e-9 else 0.0
-                if x_frac > 0.90:
-                    continue
+            for i in range(n_pts):
                 val = stat_vals[i]
                 if np.isfinite(val):
                     ax.text(
@@ -1364,7 +1379,9 @@ class JMPGraphBuilderWindow(QMainWindow):
                         transform=x_trans,
                         ha=ha,
                         va=va,
-                        fontsize=base_fs,
+                        rotation=angle,
+                        rotation_mode="anchor" if angle > 0.0 else None,
+                        fontsize=fs,
                         fontweight="bold",
                         color="#1e3a8a",
                         zorder=9,
@@ -1377,7 +1394,7 @@ class JMPGraphBuilderWindow(QMainWindow):
                 transform=ax.transAxes,
                 ha="right",
                 va=va,
-                fontsize=base_fs + 0.3,
+                fontsize=max(5.5, fs + 0.3),
                 fontweight="bold",
                 color="#1e3a8a",
                 zorder=9,
@@ -1409,10 +1426,18 @@ class JMPGraphBuilderWindow(QMainWindow):
         ax,
         x_categories: list[str],
         y_col: str | None,
+        n_rows_grid: int = 1,
+        n_cols_grid: int = 1,
     ) -> None:
         specs = self._model.specs_by_col
         if not specs:
             return
+        if n_rows_grid >= 2 and n_cols_grid >= 2:
+            spec_fs = 5.0
+        elif n_rows_grid >= 2 or n_cols_grid >= 2:
+            spec_fs = 5.8
+        else:
+            spec_fs = 6.8
         x_lo, x_hi = ax.get_xlim()
         # Multi-spec stacked (Label / Data)
         if x_categories and any(c in specs for c in x_categories):
@@ -1460,16 +1485,24 @@ class JMPGraphBuilderWindow(QMainWindow):
                     ax.step(xs, pts, where="mid", color=col, linestyle=ls, linewidth=1.1, zorder=6)
 
             # Label every contiguous USL segment just above the line, LSL just below, Nominal at left margin
+            n_cats = len(x_categories)
             for seg_start, seg_end, val in _contiguous_runs(usl_pts):
-                x_pos = 0.5 * (seg_start + seg_end)
-                ha = "left" if (seg_start == 0 and seg_end == 0) else ("right" if seg_start == len(x_categories) - 1 else "center")
+                if seg_start == 0:
+                    x_pos = float(seg_start) + 0.15
+                    ha = "left"
+                elif seg_end == n_cats - 1:
+                    x_pos = float(seg_end) - 0.15
+                    ha = "right"
+                else:
+                    x_pos = 0.5 * (seg_start + seg_end)
+                    ha = "center"
                 ax.annotate(
                     f"USL ({val:g})",
                     xy=(x_pos, val),
                     xytext=(0, 2),
                     textcoords="offset points",
                     color="#c84b59",
-                    fontsize=6.5,
+                    fontsize=spec_fs,
                     fontweight="bold",
                     va="bottom",
                     ha=ha,
@@ -1478,15 +1511,22 @@ class JMPGraphBuilderWindow(QMainWindow):
                 )
 
             for seg_start, seg_end, val in _contiguous_runs(lsl_pts):
-                x_pos = 0.5 * (seg_start + seg_end)
-                ha = "left" if (seg_start == 0 and seg_end == 0) else ("right" if seg_start == len(x_categories) - 1 else "center")
+                if seg_start == 0:
+                    x_pos = float(seg_start) + 0.15
+                    ha = "left"
+                elif seg_end == n_cats - 1:
+                    x_pos = float(seg_end) - 0.15
+                    ha = "right"
+                else:
+                    x_pos = 0.5 * (seg_start + seg_end)
+                    ha = "center"
                 ax.annotate(
                     f"LSL ({val:g})",
                     xy=(x_pos, val),
                     xytext=(0, -2),
                     textcoords="offset points",
                     color="#c84b59",
-                    fontsize=6.5,
+                    fontsize=spec_fs,
                     fontweight="bold",
                     va="top",
                     ha=ha,
@@ -1494,18 +1534,29 @@ class JMPGraphBuilderWindow(QMainWindow):
                     zorder=8,
                 )
 
-            for seg_start, _seg_end, val in _contiguous_runs(tgt_pts):
-                x_pos = x_lo if seg_start == 0 else max(x_lo, float(seg_start) - 0.35)
+            for seg_start, seg_end, val in _contiguous_runs(tgt_pts):
+                if seg_start == 0:
+                    x_pos = float(seg_start) + 0.15
+                    ha = "left"
+                    xyoff = (2, 2)
+                elif seg_end == n_cats - 1:
+                    x_pos = float(seg_end) - 0.15
+                    ha = "right"
+                    xyoff = (-2, 2)
+                else:
+                    x_pos = 0.5 * (seg_start + seg_end)
+                    ha = "center"
+                    xyoff = (0, 2)
                 ax.annotate(
                     f"Nominal ({val:g})",
                     xy=(x_pos, val),
-                    xytext=(2, 2),
+                    xytext=xyoff,
                     textcoords="offset points",
                     color="#2f8f5b",
-                    fontsize=6.5,
+                    fontsize=spec_fs,
                     fontweight="bold",
                     va="bottom",
-                    ha="left",
+                    ha=ha,
                     clip_on=True,
                     zorder=8,
                 )
@@ -1533,7 +1584,7 @@ class JMPGraphBuilderWindow(QMainWindow):
             if any(abs(ev - val) < 1e-9 for ev in existing_vals):
                 continue
             ax.axhline(val, color=col, linestyle=ls, linewidth=1.1, zorder=6)
-            ax.text(x_lo, val, f" {prefix} ({val:g}) ", color=col, fontsize=7.8, va="bottom", ha="left", zorder=8)
+            ax.text(x_lo, val, f" {prefix} ({val:g}) ", color=col, fontsize=spec_fs, va="bottom", ha="left", zorder=8)
 
     # ── Core JMP Rendering Engine ────────────────────────────────────────
     def render_graph(self) -> None:
@@ -1795,16 +1846,21 @@ class JMPGraphBuilderWindow(QMainWindow):
                     n_cats = len(x_categories)
                     fig_w = float(self.figure.get_figwidth())
                     panel_w_in = fig_w / max(1, n_cols_g)
-                    max_labels = max(6, int(panel_w_in / 0.16))
-                    step_x = max(1, int(np.ceil(n_cats / max_labels)))
-                    ticks = list(range(0, n_cats, step_x))
-                    x_tick_fs = 6.8 if (n_cats > 35 or n_cols_g > 1) else 7.4
-                    if rotate_x_vertical:
-                        ax.set_xticks(ticks, [x_categories[i] for i in ticks], fontsize=x_tick_fs, rotation=90, ha="center", va="top")
-                    elif rotate_x_slanted:
-                        ax.set_xticks(ticks, [x_categories[i] for i in ticks], fontsize=x_tick_fs, rotation=45, ha="right", va="top")
-                    else:
-                        ax.set_xticks(ticks, [x_categories[i] for i in ticks], fontsize=7.5)
+                    max_chars = max((len(str(c)) for c in x_categories), default=1)
+                    angle, fs = self._compute_label_layout(n_cats, panel_w_in, max_chars)
+                    if orient == "Vertical":
+                        angle = 90.0
+                    elif orient == "Slanted":
+                        angle = 38.0
+                    elif orient == "Horizontal":
+                        angle = 0.0
+                    ax.set_xticks(
+                        range(n_cats),
+                        x_categories,
+                        rotation=angle,
+                        fontsize=fs,
+                        ha=("right" if 0 < angle < 90 else "center"),
+                    )
                     if self._x_axis_settings.reverse_order:
                         ax.set_xlim(n_cats - 0.4, -0.6)
                     else:
@@ -1815,7 +1871,7 @@ class JMPGraphBuilderWindow(QMainWindow):
                 if "Caption Box (Per Factor)" in self._active_elements:
                     self._draw_caption_box(ax, x_categories, sub, x_col, y_col, n_cols_g)
 
-                self._draw_spec_limits_and_labels(ax, x_categories, y_col)
+                self._draw_spec_limits_and_labels(ax, x_categories, y_col, n_rows_g, n_cols_g)
 
                 x_lbl_text = self._custom_xlabel if self._custom_xlabel else (x_col or "")
                 if r_i == n_rows_g - 1 and x_lbl_text:

@@ -627,7 +627,9 @@ def test_v27_spec_limits_copy_paste_filter_and_local_search(qapp):
     assert vis_map == {"VendorA": False, "VendorB": True}
 
 
-def test_v27_tabulate_window_vendor_commonality_preset(qapp):
+def test_v29_tabulate_window_exact_jmp_ui_and_export(qapp, tmp_path):
+    from PySide6.QtWidgets import QHeaderView
+    import openpyxl
     from jmp_tabulate import JMPTabulateWindow
 
     model = JMPDataTableModel(df=_sample_df(), name="Wide", specs_by_col=_sample_specs(), sn_column="SN")
@@ -635,18 +637,36 @@ def test_v27_tabulate_window_vendor_commonality_preset(qapp):
     win.show()
     qapp.processEvents()
 
-    win.apply_vendor_commonality_preset()
+    # Removed per v2.9.0 user request
+    assert not hasattr(win, "btn_vendor_commonality")
+    assert not hasattr(win, "apply_vendor_commonality_preset")
+
+    # Assigning rows + nested columns + stats renders merged setSpan headers + All row
+    win.row_drop_zone.set_entries([("col", "Vendor"), ("col", "Config")])
+    win.col_drop_zone.set_entries([("col", "Config"), ("stat", "N"), ("stat", "Mean")])
     qapp.processEvents()
 
-    assert win.row_drop_zone.entries() == [("col", "Vendor"), ("col", "Config")]
-    assert win.col_drop_zone.entries() == [
-        ("stat", "N"),
-        ("stat", "Fail"),
-        ("stat", "Yield %"),
-        ("stat", "% of Total"),
-    ]
-    assert win.result_table.rowCount() >= 2
-    assert win.result_table.columnCount() >= 4
+    # Both horizontal and vertical headers are interactively resizable
+    tbl = win.result_table
+    assert tbl.horizontalHeader().sectionResizeMode(0) == QHeaderView.ResizeMode.Interactive
+    assert tbl.verticalHeader().sectionResizeMode(0) == QHeaderView.ResizeMode.Interactive
+    assert tbl.verticalHeader().isVisible() is True
+
+    assert tbl.rowCount() >= 3
+    assert tbl.columnCount() >= 4
+    assert any(tbl.columnSpan(0, c) > 1 for c in range(tbl.columnCount()))
+    last_row = tbl.rowCount() - 1
+    assert tbl.item(last_row, 0) is not None
+    assert tbl.item(last_row, 0).text() == "All"
+
+    # Excel export writes merged headers and All row cleanly
+    out_xlsx = tmp_path / "tabulate_v29.xlsx"
+    assert win._export_to_file(out_xlsx) is True
+    assert out_xlsx.exists()
+    wb = openpyxl.load_workbook(out_xlsx)
+    ws = wb["Tabulate"]
+    assert len(ws.merged_cells.ranges) > 0
+    assert ws.cell(row=ws.max_row, column=1).value == "All"
     win.close()
 
 
@@ -678,8 +698,8 @@ def test_v28_faceted_xtick_stride_multispec_caption_and_inline_rename(qapp):
     axes_with_ticks = 0
     for ax in gb.figure.axes:
         non_empty_ticks = [t.get_text() for t in ax.get_xticklabels() if t.get_text().strip()]
-        assert len(non_empty_ticks) < 70
         if non_empty_ticks:
+            assert len(non_empty_ticks) == 70
             axes_with_ticks += 1
     assert axes_with_ticks >= 2
 
@@ -776,3 +796,66 @@ def test_v28_data_table_toolbar_and_nested_tabulate(qapp):
     assert tbl.item(last_row, 0) is not None
     assert tbl.item(last_row, 0).text() == "All"
     tab_win.close()
+
+
+def test_v29_graph_builder_70pts_all_x_and_mean_labels_and_layout(qapp):
+    # 1. _compute_label_layout angles: 0° small N, 38° medium N (~35-40 pts), 90° dense/faceted N
+    ang_small, _ = JMPGraphBuilderWindow._compute_label_layout(n_items=6, panel_w_in=10.0, max_chars=4)
+    ang_med, _ = JMPGraphBuilderWindow._compute_label_layout(n_items=38, panel_w_in=10.0, max_chars=4)
+    ang_dense, _ = JMPGraphBuilderWindow._compute_label_layout(n_items=70, panel_w_in=5.0, max_chars=4)
+    assert ang_small == 0.0
+    assert ang_med == 38.0
+    assert ang_dense == 90.0
+
+    # Build 70-point dataset across 2x2 Group X x Group Y facets
+    n_cats = 70
+    cats = [f"L{i:02d}" for i in range(n_cats)]
+    rows = []
+    specs: dict[str, dict[str, float | None]] = {}
+    for i, cat in enumerate(cats):
+        specs[cat] = {"LSL": 0.02, "Target": 0.10, "USL": 0.25}
+        for gx in ("CFG1", "CFG2"):
+            for gy in ("VendorA", "VendorB"):
+                val = 0.08 + 0.02 * ((i + (0 if gx == "CFG1" else 1)) % 6)
+                rows.append({"SN": f"{gx}_{gy}_01", "Config": gx, "Vendor": gy, "Label": cat, "Data": val})
+
+    df = pd.DataFrame(rows)
+    model = JMPDataTableModel(df=df, name="Dense70_v29", specs_by_col=specs, sn_column="SN")
+
+    # 2. 70-point 1-panel Graph Builder: ALL 70 X-axis tick labels + ALL 70 Per-Factor Mean labels
+    gb1 = JMPGraphBuilderWindow(model)
+    gb1.show()
+    gb1.resize(1200, 720)
+    gb1.set_zones({"X": "Label", "Y": "Data"})
+    gb1.set_active_elements(["Line", "Caption Box (Per Factor)"])
+    gb1.render_graph()
+    qapp.processEvents()
+
+    assert len(gb1.figure.axes) == 1
+    ax1 = gb1.figure.axes[0]
+    ticks1 = [t.get_text() for t in ax1.get_xticklabels() if t.get_text().strip()]
+    means1 = [t.get_text() for t in ax1.texts if t.get_color() == "#1e3a8a" and t.get_text().strip() != "Mean"]
+    assert len(ticks1) == 70
+    assert len(means1) == 70
+    gb1.close()
+
+    # 3. 70-point 2x2 faceted Graph Builder: ALL 70 X-axis tick labels + ALL 70 Per-Factor Mean labels per panel
+    gb2 = JMPGraphBuilderWindow(model)
+    gb2.show()
+    gb2.resize(1280, 820)
+    gb2.set_zones({"X": "Label", "Y": "Data", "Group X": "Config", "Group Y": "Vendor", "Overlay": "SN"})
+    gb2.set_active_elements(["Line", "Caption Box (Per Factor)"])
+    gb2.render_graph()
+    qapp.processEvents()
+
+    assert len(gb2.figure.axes) == 4
+    axes_with_ticks_2x2 = 0
+    for ax in gb2.figure.axes:
+        ticks = [t.get_text() for t in ax.get_xticklabels() if t.get_text().strip()]
+        means = [t.get_text() for t in ax.texts if t.get_color() == "#1e3a8a" and t.get_text().strip() != "Mean"]
+        if ticks:
+            assert len(ticks) == 70
+            axes_with_ticks_2x2 += 1
+        assert len(means) == 70
+    assert axes_with_ticks_2x2 >= 2
+    gb2.close()

@@ -3,6 +3,12 @@
 All notable changes to **Auto Chart - test new UI** are documented here.
 Each update increments `APP_VERSION` in `version.py` and tags the release (`vX.Y.Z`).
 
+## v2.9.0 — 2026-12-12
+### Exact JMP Tabulate UI, Non-Overlapping Smart-Rotated Labels & Scaled Multi-Spec Labels
+- **Exact JMP Tabulate UI (`jmp_tabulate.py`):** Refined Tabulate to match JMP's layout with interactive row/column resizing, merged multi-level Excel export, and no Vendor Commonality clutter.
+- **100% Non-Overlapping X-Axis & Per-Factor Mean Labels:** Smart geometry-driven label rotation (`0°`/`38°`/`90°`) with panel-adaptive font scaling ensures X-axis ticks and Per-Factor Mean labels never overlap across dense or faceted panels.
+- **Scaled Edge-Safe Multi-Spec Labels:** Multi-spec `USL`, `LSL`, and `Nominal` labels dynamically scale and stay safely inside panel edges.
+
 ## v2.8.0 — 2026-12-12
 ### Graph Builder Polish, Multi-Spec Labels, Data Table Toolbar & Nested Tabulate
 - **Non-Overlapping Adaptive X Ticks:** Automatically strides and sizes X-axis tick labels so dense factor axes stay legible without overlap.

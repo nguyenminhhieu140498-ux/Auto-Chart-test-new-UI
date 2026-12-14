@@ -23,7 +23,7 @@ from PIL import Image as PILImage
 
 from deduplication_fix import deduplicate_units
 from i18n import DEFAULT_LANGUAGE, tr
-from insight_raw_reader import extract_insight_raw_limits, read_insight_raw_sheet
+from insight_raw_reader import extract_insight_raw_limits, read_insight_raw_sheet, read_tabular_sheet
 from version import APP_AUTHOR, APP_DISPLAY_TITLE, APP_NAME, APP_VERSION_TAG
 
 CHART_TYPES = [
@@ -701,7 +701,7 @@ def build_spec_rows_from_sheet_limits(
 
 def read_measurement_sheet(path, sheet_name, *, return_limits: bool = False):
     """Keep normal row-1 headers; otherwise locate raw header using SN column or column C in rows 1-10."""
-    standard = pd.read_excel(path, sheet_name=sheet_name, header=0)
+    standard = read_tabular_sheet(path, sheet_name=sheet_name, header=0)
     headers = [str(c).strip() for c in standard.columns]
     meaningful = [c for c in headers if not c.casefold().startswith("unnamed:") and c not in {"", "nan"}]
     has_sn_in_r0 = any(_is_sn_like_column(c) for c in meaningful)
@@ -710,7 +710,7 @@ def read_measurement_sheet(path, sheet_name, *, return_limits: bool = False):
         standard.columns = headers
         frame = standard
     else:
-        raw = pd.read_excel(path, sheet_name=sheet_name, header=None, dtype=object)
+        raw = read_tabular_sheet(path, sheet_name=sheet_name, header=None, dtype=object)
         if raw.shape[1] < 3:
             raise ValueError("Raw measurement sheet must have a header row with data in column C.")
         header_row = next(
@@ -839,7 +839,7 @@ def read_build_matrix_sheet(path, sheet_name) -> pd.DataFrame:
     build configs. Transposing converts each config into a row so it can be mapped against
     Mapping List / Fleet Data.
     """
-    raw = pd.read_excel(path, sheet_name=sheet_name, header=None, dtype=object)
+    raw = read_tabular_sheet(path, sheet_name=sheet_name, header=None, dtype=object)
     if raw.empty:
         raise ValueError(f"Build Matrix worksheet '{sheet_name}' is empty.")
 

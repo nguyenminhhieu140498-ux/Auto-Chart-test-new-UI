@@ -17,6 +17,8 @@ from typing import Any
 import openpyxl
 import pandas as pd
 
+from insight_raw_reader import detect_tabular_format, list_workbook_sheets, read_tabular_sheet
+
 _IGNORE_QTY_STRINGS = frozenset({"", "no stuff", "nostuff", "follow bom", "n/a", "na", "none", "-", "tbd"})
 _IGNORE_VENDOR_STRINGS = frozenset({"", "none", "n/a", "na", "-"})
 
@@ -191,24 +193,21 @@ def _horizontal_banner_rows(ws: Any, start_row: int, min_span: int = 5) -> set[i
 
 def get_bm_sheet_names(path: str) -> list[str]:
     """Return sheet names for an Excel workbook, or [] for CSV/TSV."""
-    p = Path(path)
-    suffix = p.suffix.lower()
-    if suffix not in (".xlsx", ".xlsm", ".xls"):
+    fmt = detect_tabular_format(path)
+    if fmt == "text":
         return []
-    if suffix == ".xls":
-        with pd.ExcelFile(path) as xf:
-            return list(xf.sheet_names)
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    try:
-        return list(wb.sheetnames)
-    finally:
-        wb.close()
+    if fmt == "openpyxl":
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        try:
+            return list(wb.sheetnames)
+        finally:
+            wb.close()
+    return list_workbook_sheets(path)
 
 
 def detect_bm_structure(path: str, sheet_name: str | None = None) -> dict[str, Any]:
     """Inspect a Build Matrix file/sheet and report Table 1 & Table 2 structure."""
-    p = Path(path)
-    if p.suffix.lower() not in (".xlsx", ".xlsm"):
+    if detect_tabular_format(path) != "openpyxl":
         return {
             "sheet_name": sheet_name or "",
             "sheet_names": [],
@@ -318,10 +317,13 @@ def detect_bm_structure(path: str, sheet_name: str | None = None) -> dict[str, A
 def _legacy_fallback(path: str, sheet_name: str | None = None) -> tuple[pd.DataFrame, str, dict[str, Any]]:
     """Fallback parser for legacy single-table Build Matrix files."""
     p = Path(path)
-    if p.suffix.lower() in (".xlsx", ".xlsm", ".xls"):
-        df = pd.read_excel(path, sheet_name=sheet_name or 0)
+    fmt = detect_tabular_format(path)
+    if fmt in ("openpyxl", "xlrd"):
+        df = read_tabular_sheet(path, sheet_name=sheet_name or 0)
     elif p.suffix.lower() == ".tsv":
         df = pd.read_csv(path, sep="\t")
+    elif fmt == "text":
+        df = read_tabular_sheet(path, sheet_name=sheet_name or 0)
     else:
         df = pd.read_csv(path)
     df = df.dropna(how="all").reset_index(drop=True)

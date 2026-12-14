@@ -1,7 +1,10 @@
 """Raw-cell reader and header auto-detection for Fleet Data - Insight Raw workbooks."""
 from __future__ import annotations
 
+import csv
+import io
 import math
+from pathlib import Path
 import re
 import pandas as pd
 
@@ -9,6 +12,122 @@ _LIMIT_MARKER_RE = re.compile(
     r"^(usl|lsl|upper\s*limit|lower\s*limit|nominal|target)(\s*\([^)]*\)|\s*-+>)?$",
     re.IGNORECASE,
 )
+
+_ZIP_MAGICS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+_OLE2_MAGIC = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
+
+
+def detect_tabular_format(file_path) -> str | None:
+    """Detect engine ('openpyxl', 'xlrd', 'text') from filename/magic bytes; None if path is not on disk."""
+    p = Path(file_path)
+    if p.name.startswith("~$"):
+        raise ValueError(
+            f"'{p.name}' is a temporary Excel lock file, not a workbook. "
+            "Close Excel or select the original file without '~$'."
+        )
+    if p.name.startswith("._"):
+        raise ValueError(
+            f"'{p.name}' is a macOS metadata sidecar file, not a workbook. "
+            "Select the original file without '._'."
+        )
+    if not p.is_file():
+        return None
+    with p.open("rb") as fh:
+        sample = fh.read(1024)
+    if not sample:
+        raise ValueError(f"File '{p.name}' is empty (0 bytes).")
+    if sample[:4] in _ZIP_MAGICS:
+        return "openpyxl"
+    if sample[:8] == _OLE2_MAGIC:
+        return "xlrd"
+    if sample[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return "text"
+    if b"\x00" in sample:
+        raise ValueError(
+            f"Unsupported or unrecognized file format for '{p.name}'. "
+            "Please select a valid Excel (.xlsx/.xlsm/.xls) or CSV/TSV file."
+        )
+    return "text"
+
+
+def _read_text_auto(path: Path) -> str:
+    raw = path.read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin1", errors="replace")
+
+
+def _read_text_tabular(path: Path, *, header=0, nrows: int | None = None, dtype=None) -> pd.DataFrame:
+    text = _read_text_auto(path)
+    if not text.strip():
+        return pd.DataFrame()
+    if header is not None:
+        try:
+            return pd.read_csv(io.StringIO(text), sep=None, engine="python", header=header, nrows=nrows, dtype=dtype)
+        except (pd.errors.ParserError, csv.Error, ValueError):
+            pass
+
+    lines = text.splitlines()
+    preview = "\n".join(line for line in lines[:20] if line.strip())
+    delim = "\t" if "\t" in preview else ","
+    if delim == ",":
+        try:
+            delim = csv.Sniffer().sniff(preview, delimiters="\t,;|").delimiter
+        except csv.Error:
+            delim = ","
+    rows: list[list[str]] = []
+    for row in csv.reader(lines, delimiter=delim):
+        rows.append(row)
+        if header is None and nrows is not None and len(rows) >= nrows:
+            break
+    if not rows:
+        return pd.DataFrame()
+    max_cols = max(len(r) for r in rows)
+    padded = [r + [None] * (max_cols - len(r)) for r in rows]
+    if header is None:
+        return pd.DataFrame(padded, dtype=dtype if dtype is not None else object)
+    hdr_idx = int(header)
+    if hdr_idx >= len(padded):
+        return pd.DataFrame()
+    cols = _build_insight_column_names(padded[hdr_idx])
+    data_rows = padded[hdr_idx + 1:]
+    if nrows is not None:
+        data_rows = data_rows[:nrows]
+    df = pd.DataFrame(data_rows, columns=cols)
+    return df.astype(dtype) if dtype is not None else df
+
+
+def list_workbook_sheets(file_path) -> list[str]:
+    """Return worksheet names for Excel workbooks, or a single sheet label for CSV/TSV/text files."""
+    fmt = detect_tabular_format(file_path)
+    if fmt == "text":
+        return [Path(file_path).stem or "Data"]
+    kwargs = {"engine": fmt} if fmt is not None else {}
+    try:
+        with pd.ExcelFile(file_path, **kwargs) as xf:
+            return list(xf.sheet_names)
+    except Exception as exc:
+        raise ValueError(f"Could not open '{Path(file_path).name}': {exc}") from exc
+
+
+def read_tabular_sheet(file_path, sheet_name=0, *, header=0, nrows: int | None = None, dtype=None) -> pd.DataFrame:
+    """Read an Excel worksheet or text-based tabular export using detected container format."""
+    fmt = detect_tabular_format(file_path)
+    if fmt == "text":
+        return _read_text_tabular(Path(file_path), header=header, nrows=nrows, dtype=dtype)
+    kwargs: dict[str, object] = {"sheet_name": sheet_name, "header": header}
+    if nrows is not None:
+        kwargs["nrows"] = nrows
+    if dtype is not None:
+        kwargs["dtype"] = dtype
+    if fmt is not None:
+        kwargs["engine"] = fmt
+    return pd.read_excel(file_path, **kwargs)
 
 
 def _find_sn_col_index(column_names: list[str]) -> int | None:
@@ -26,7 +145,7 @@ def preview_insight_raw_rows(
     max_cols: int = 30,
 ) -> tuple[list[list[str]], int]:
     """Return preview rows (1-based row previews) and auto-detected 1-based header row."""
-    raw = pd.read_excel(file_path, sheet_name=sheet_name, header=None, nrows=max_rows, dtype=object)
+    raw = read_tabular_sheet(file_path, sheet_name=sheet_name, header=None, nrows=max_rows, dtype=object)
     rows: list[list[str]] = []
     suggested_row = 2
     found_sn = False
@@ -108,7 +227,7 @@ def _extract_limits_from_raw(
 
 def extract_insight_raw_limits(file_path, sheet_name, header_row: int = 2) -> dict[str, dict[str, float]]:
     """Extract embedded Upper Limit / Lower Limit / Nominal rows below header_row."""
-    raw = pd.read_excel(file_path, sheet_name=sheet_name, header=None, nrows=int(header_row) + 10, dtype=object)
+    raw = read_tabular_sheet(file_path, sheet_name=sheet_name, header=None, nrows=int(header_row) + 10, dtype=object)
     header_index = int(header_row) - 1
     if header_index < 0 or header_index >= len(raw.index):
         return {}
@@ -119,7 +238,7 @@ def extract_insight_raw_limits(file_path, sheet_name, header_row: int = 2) -> di
 def read_insight_raw_sheet(file_path, sheet_name, header_row=2, *, return_limits: bool = False):
     """Load cells as objects and use the user-selected 1-based Excel header row."""
     try:
-        raw = pd.read_excel(file_path, sheet_name=sheet_name, header=None, dtype=object)
+        raw = read_tabular_sheet(file_path, sheet_name=sheet_name, header=None, dtype=object)
     except Exception as exc:
         raise ValueError(f"Could not read Insight Raw worksheet '{sheet_name}': {exc}") from exc
 

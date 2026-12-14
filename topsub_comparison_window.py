@@ -78,7 +78,12 @@ from cosmetic_charts import (
     vendor_commonality_summary,
 )
 from i18n import DEFAULT_LANGUAGE, LANGUAGES, tr
-from insight_raw_reader import extract_insight_raw_limits, preview_insight_raw_rows
+from insight_raw_reader import (
+    extract_insight_raw_limits,
+    list_workbook_sheets,
+    preview_insight_raw_rows,
+    read_tabular_sheet,
+)
 from ui_shared import (
     ExportOptionsDialog,
     GuidedTourDialog,
@@ -999,10 +1004,15 @@ class TopSubComparisonWindow(QMainWindow):
 
     # ── File Loaders ────────────────────────────────────────────────────────
     def _load_measurement_dialog(self, title_key: str):
-        path, _ = QFileDialog.getOpenFileName(self, self._t(title_key), "", "Excel (*.xlsx *.xlsm)")
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            self._t(title_key),
+            "",
+            "Excel / CSV (*.xlsx *.xlsm *.xls *.csv *.tsv);;All Files (*)",
+        )
         if not path:
             return None
-        sheets = pd.ExcelFile(path).sheet_names
+        sheets = list_workbook_sheets(path)
         sheet = sheets[0]
         if len(sheets) > 1:
             dlg = MultiSheetDialog(sheets, self._lang, self)
@@ -1058,16 +1068,21 @@ class TopSubComparisonWindow(QMainWindow):
 
     def open_mapping(self) -> None:
         try:
-            path, _ = QFileDialog.getOpenFileName(self, self._t("ts_open_mapping"), "", "Excel (*.xlsx *.xlsm)")
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                self._t("ts_open_mapping"),
+                "",
+                "Excel / CSV (*.xlsx *.xlsm *.xls *.csv *.tsv);;All Files (*)",
+            )
             if not path:
                 return
-            sheets = pd.ExcelFile(path).sheet_names
+            sheets = list_workbook_sheets(path)
             sheet = sheets[0]
             if len(sheets) > 1:
                 sheet, ok = QInputDialog.getItem(self, self._t("ts_open_mapping"), "Sheet:", sheets, 0, False)
                 if not ok:
                     return
-            self.mapping_data = pd.read_excel(path, sheet_name=sheet)
+            self.mapping_data = read_tabular_sheet(path, sheet_name=sheet)
             self.lbl_map.setText(f"{Path(path).name} ({len(self.mapping_data):,})")
             self._refresh_bridge_combos()
             self._progress(100, self._t("status_mapping_loaded", rows=len(self.mapping_data)))
@@ -1076,7 +1091,12 @@ class TopSubComparisonWindow(QMainWindow):
 
     def open_build_matrix(self) -> None:
         try:
-            path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_bm"), "", "Excel (*.xlsx *.xlsm)")
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                self._t("dlg_open_bm"),
+                "",
+                "Excel / CSV (*.xlsx *.xlsm *.xls *.csv *.tsv);;All Files (*)",
+            )
             if not path:
                 return
             self.bm_path = Path(path)

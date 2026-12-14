@@ -82,7 +82,7 @@ from cosmetic_charts import (
 )
 from flatness_heatmap import FlatnessHeatmapWindow
 from i18n import DEFAULT_LANGUAGE, LANGUAGES, tr
-from insight_raw_reader import preview_insight_raw_rows
+from insight_raw_reader import list_workbook_sheets, preview_insight_raw_rows, read_tabular_sheet
 from topsub_comparison_window import TopSubComparisonWindow
 from ui_shared import (
     APP_STYLESHEET,
@@ -1248,13 +1248,18 @@ class AutoChartingWindow(QMainWindow):
 
     def open_measurements(self) -> None:
         try:
-            path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_meas"), "", "Excel (*.xlsx *.xlsm)")
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                self._t("dlg_open_meas"),
+                "",
+                "Excel / CSV (*.xlsx *.xlsm *.xls *.csv *.tsv);;All Files (*)",
+            )
             if not path:
                 return
             self._progress(10, self._t("status_loading_file", name=Path(path).name), level="info")
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
-                sheets = pd.ExcelFile(path).sheet_names
+                sheets = list_workbook_sheets(path)
             finally:
                 QApplication.restoreOverrideCursor()
             dialog = MultiSheetDialog(sheets, self._lang, self)
@@ -1338,13 +1343,18 @@ class AutoChartingWindow(QMainWindow):
 
     def open_mapping(self) -> None:
         try:
-            path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_map"), "", "Excel (*.xlsx *.xlsm)")
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                self._t("dlg_open_map"),
+                "",
+                "Excel / CSV (*.xlsx *.xlsm *.xls *.csv *.tsv);;All Files (*)",
+            )
             if not path:
                 return
             self._progress(20, self._t("status_loading_file", name=Path(path).name), level="info")
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
-                sheets = pd.ExcelFile(path).sheet_names
+                sheets = list_workbook_sheets(path)
             finally:
                 QApplication.restoreOverrideCursor()
             sheet = sheets[0]
@@ -1354,7 +1364,7 @@ class AutoChartingWindow(QMainWindow):
                     return
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
-                self.mapping_data = pd.read_excel(path, sheet_name=sheet)
+                self.mapping_data = read_tabular_sheet(path, sheet_name=sheet)
             finally:
                 QApplication.restoreOverrideCursor()
             self._set_file_badge(self.mapping_label, f"{Path(path).name} — {sheet}")
@@ -1366,7 +1376,12 @@ class AutoChartingWindow(QMainWindow):
 
     def open_build_matrix(self) -> None:
         try:
-            path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_bm"), "", "Excel (*.xlsx *.xlsm)")
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                self._t("dlg_open_bm"),
+                "",
+                "Excel / CSV (*.xlsx *.xlsm *.xls *.csv *.tsv);;All Files (*)",
+            )
             if not path:
                 return
             self._progress(20, self._t("status_loading_file", name=Path(path).name), level="info")

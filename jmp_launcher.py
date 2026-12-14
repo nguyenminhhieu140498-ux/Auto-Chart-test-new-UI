@@ -53,7 +53,7 @@ from cosmetic_charts import (
 from deduplication_fix import deduplicate_units
 from flatness_heatmap import FlatnessHeatmapWindow
 from i18n import DEFAULT_LANGUAGE, LANGUAGES, tr
-from insight_raw_reader import preview_insight_raw_rows
+from insight_raw_reader import list_workbook_sheets, preview_insight_raw_rows, read_tabular_sheet
 from jmp_models import JMPDataTableModel
 from topsub_comparison_window import TopSubComparisonWindow
 from ui_shared import (
@@ -570,10 +570,15 @@ class JMPLauncherWindow(QMainWindow):
     # ── File Loading ────────────────────────────────────────────────────────
     def open_measurements(self) -> None:
         try:
-            path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_meas"), "", "Excel (*.xlsx *.xlsm)")
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                self._t("dlg_open_meas"),
+                "",
+                "Excel / CSV (*.xlsx *.xlsm *.xls *.csv *.tsv);;All Files (*)",
+            )
             if not path:
                 return
-            sheets = pd.ExcelFile(path).sheet_names
+            sheets = list_workbook_sheets(path)
             dialog = MultiSheetDialog(sheets, self._lang, self)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
@@ -636,16 +641,21 @@ class JMPLauncherWindow(QMainWindow):
 
     def open_mapping(self) -> None:
         try:
-            path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_map"), "", "Excel (*.xlsx *.xlsm)")
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                self._t("dlg_open_map"),
+                "",
+                "Excel / CSV (*.xlsx *.xlsm *.xls *.csv *.tsv);;All Files (*)",
+            )
             if not path:
                 return
-            sheets = pd.ExcelFile(path).sheet_names
+            sheets = list_workbook_sheets(path)
             sheet = sheets[0]
             if len(sheets) > 1:
                 sheet, ok = QInputDialog.getItem(self, self._t("dlg_open_map"), "Sheet:", sheets, 0, False)
                 if not ok:
                     return
-            self.mapping_data = pd.read_excel(path, sheet_name=sheet)
+            self.mapping_data = read_tabular_sheet(path, sheet_name=sheet)
             self.mapping_label.setText(f"{Path(path).name} — {sheet}")
             self._refresh_mapping_key_combo()
             self._progress(100, self._t("status_mapping_loaded", rows=len(self.mapping_data)), level="ok")

@@ -19,7 +19,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from matplotlib.ticker import AutoMinorLocator, MultipleLocator
 from matplotlib.widgets import RectangleSelector
-from PySide6.QtCore import QBuffer, QEvent, QEventLoop, QIODevice, QMimeData, QPoint, QSize, Qt, Signal
+from PySide6.QtCore import QBuffer, QEvent, QEventLoop, QIODevice, QMimeData, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QCursor, QDrag, QIcon, QImage, QPainter, QPen, QPixmap, QPolygon
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QSplitter,
@@ -628,17 +629,18 @@ class JMPGraphBuilderWindow(QMainWindow):
 
         self.figure = Figure(figsize=(8.6, 5.6), dpi=130)
         self.canvas = FigureCanvasQTAgg(self.figure)
+        self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.canvas.setMinimumSize(320, 240)
         self.canvas.setAcceptDrops(True)
         self.canvas.mpl_connect("button_press_event", self._on_canvas_click)
         self.canvas.mpl_connect("motion_notify_event", self._on_canvas_hover)
         self.canvas.mpl_connect("button_release_event", self._on_canvas_release)
-        self.canvas_scroll = QScrollArea()
-        self.canvas_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.canvas_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.canvas_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.canvas_scroll.setWidgetResizable(True)
-        self.canvas_scroll.setWidget(self.canvas)
-        c_grid.addWidget(self.canvas_scroll, 2, 1)
+        c_grid.addWidget(self.canvas, 2, 1)
+
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.setInterval(120)
+        self._resize_timer.timeout.connect(self._on_resize_redraw)
 
         c_grid.addWidget(_make_zone("Group Y", vertical=True, min_w=26, max_w=32, min_h=260), 2, 2)
 
@@ -1353,15 +1355,15 @@ class JMPGraphBuilderWindow(QMainWindow):
             return 0.0, font_pt
 
         # Progressively test angles 30, 45, 60, 75, 90 for smallest non-overlapping angle
-        cand_fs = min(8.2, max(4.8, slot_pt * 0.85))
+        cand_fs = min(8.2, max(3.6, slot_pt * 0.85))
         for deg in (30.0, 45.0, 60.0, 75.0, 90.0):
             rad = math.radians(deg)
             proj_w = (mc * cand_fs * 0.56) * math.cos(rad) + cand_fs * math.sin(rad)
             if proj_w <= slot_pt * 0.88:
-                font_pt = min(8.2, max(4.8, cand_fs))
+                font_pt = min(8.2, max(3.6, cand_fs))
                 return deg, font_pt
 
-        return 90.0, min(8.2, max(4.8, slot_pt * 0.85))
+        return 90.0, min(8.2, max(3.6, slot_pt * 0.85))
 
     def _draw_caption_box(
         self,
@@ -1679,9 +1681,6 @@ class JMPGraphBuilderWindow(QMainWindow):
         col_col = self._zone_values.get("Color")
 
         if not y_col and not x_col:
-            self.canvas_scroll.setWidgetResizable(True)
-            self.canvas.setMinimumSize(0, 0)
-            self.canvas.setMaximumSize(16777215, 16777215)
             ax = self.figure.add_subplot(111)
             ax.set_facecolor("#ffffff")
             ax.text(0.5, 0.5, "Drag variables into drop zones", ha="center", va="center", fontsize=17, fontweight="bold", color="#b0b4bc", transform=ax.transAxes)
@@ -1701,9 +1700,6 @@ class JMPGraphBuilderWindow(QMainWindow):
             lmask = self._local_filter_panel.compute_mask(active_df)
             active_df = active_df.loc[lmask]
         if active_df.empty:
-            self.canvas_scroll.setWidgetResizable(True)
-            self.canvas.setMinimumSize(0, 0)
-            self.canvas.setMaximumSize(16777215, 16777215)
             ax = self.figure.add_subplot(111)
             ax.set_facecolor("#ffffff")
             ax.text(0.5, 0.5, "No matching rows", ha="center", va="center", fontsize=13, color="#6b7280", transform=ax.transAxes)
@@ -1721,24 +1717,6 @@ class JMPGraphBuilderWindow(QMainWindow):
         n_rows_g = len(gy_vals)
         n_cols_g = len(gx_vals)
         x_categories = self._current_x_categories(active_df)
-        n_cats_total = len(x_categories) if x_categories else 1
-
-        # Expand figure & scroll canvas for dense multi-facet grids so every category has >= 8.5pt slot width
-        dpi_val = float(self.figure.get_dpi() or 130.0)
-        if x_categories and (n_cols_g * n_cats_total > 50):
-            fig_w = max(10.0, n_cols_g * max(4.8, n_cats_total * 0.12))
-            fig_h = max(6.2, n_rows_g * 3.6)
-            self.figure.set_size_inches(fig_w, fig_h, forward=True)
-            self.canvas_scroll.setWidgetResizable(False)
-            self.canvas.setFixedSize(int(round(fig_w * dpi_val)), int(round(fig_h * dpi_val)))
-        else:
-            self.canvas_scroll.setWidgetResizable(True)
-            self.canvas.setMinimumSize(0, 0)
-            self.canvas.setMaximumSize(16777215, 16777215)
-            if n_rows_g > 1 or n_cols_g > 1:
-                self.figure.set_size_inches(max(8.6, n_cols_g * 4.6), max(5.6, n_rows_g * 3.2), forward=True)
-            else:
-                self.figure.set_size_inches(8.6, 5.6, forward=True)
 
         axes = self.figure.subplots(n_rows_g, n_cols_g, squeeze=False, sharex=True, sharey=True)
 
@@ -2522,6 +2500,15 @@ class JMPGraphBuilderWindow(QMainWindow):
         self._model.set_selected_rows(brushed)
         self._syncing_selection = False
         self.render_graph()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if hasattr(self, "_resize_timer") and (self._zone_values.get("X") or self._zone_values.get("Y")):
+            self._resize_timer.start()
+
+    def _on_resize_redraw(self) -> None:
+        if self._zone_values.get("X") or self._zone_values.get("Y"):
+            self.render_graph()
 
     # ── Close Prompt & Exports ───────────────────────────────────────────
     def closeEvent(self, event) -> None:  # noqa: N802

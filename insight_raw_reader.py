@@ -2,7 +2,13 @@
 from __future__ import annotations
 
 import math
+import re
 import pandas as pd
+
+_LIMIT_ROW_PATTERN = re.compile(
+    r"^\s*(usl|lsl|upper\s*limit|lower\s*limit|upper\s*spec|lower\s*spec|nominal|target)(?:\b|[\s(\[:_-])",
+    re.IGNORECASE,
+)
 
 
 def preview_insight_raw_rows(
@@ -106,29 +112,46 @@ def read_insight_raw_sheet(file_path, sheet_name, header_row=2, *, return_limits
 
     column_names = _build_insight_column_names(header)
 
+    sn_col_indices = [
+        idx
+        for idx, cname in enumerate(column_names)
+        if str(cname).strip().casefold().replace("_", " ") in {"sn", "serial", "serial number", "serialnumber", "unit sn", "unit_sn"}
+    ]
+
     limits_by_col: dict[str, dict[str, float]] = {}
-    if return_limits:
-        for r_idx in range(header_index + 1, min(len(raw.index), header_index + 10)):
-            row = raw.iloc[r_idx]
-            col_c = row.iloc[2]
-            if pd.notna(col_c) and str(col_c).strip():
+    limit_row_indices: set[int] = set()
+    for r_idx in range(header_index + 1, min(len(raw.index), header_index + 11)):
+        row = raw.iloc[r_idx]
+        if sn_col_indices and any(pd.notna(row.iloc[si]) and str(row.iloc[si]).strip() for si in sn_col_indices):
+            continue
+        kind = None
+        for val in row.tolist():
+            if pd.isna(val):
                 continue
-            marker = " ".join(str(v).strip().casefold() for v in row.iloc[:3] if pd.notna(v))
-            if "upper limit" in marker or marker.startswith("usl"):
-                kind = "USL"
-            elif "lower limit" in marker or marker.startswith("lsl"):
-                kind = "LSL"
-            elif "nominal" in marker or "target" in marker:
-                kind = "Target"
-            else:
-                continue
+            text = str(val).strip()
+            match = _LIMIT_ROW_PATTERN.match(text)
+            if match:
+                token = match.group(1).casefold()
+                if "usl" in token or "upper" in token:
+                    kind = "USL"
+                elif "lsl" in token or "lower" in token:
+                    kind = "LSL"
+                else:
+                    kind = "Target"
+                break
+        if kind is None:
+            continue
+        limit_row_indices.add(r_idx)
+        if return_limits:
             for c_idx, col_name in enumerate(column_names):
                 num = pd.to_numeric(row.iloc[c_idx], errors="coerce")
                 if pd.notna(num) and math.isfinite(float(num)):
                     limits_by_col.setdefault(col_name, {})[kind] = float(num)
 
-    # Keep the selected row as column names; remove metadata/blank rows where Column C is empty.
+    # Keep the selected row as column names; drop limit rows and metadata/blank rows where Column C is empty.
     data = raw.iloc[header_index + 1:].copy()
+    if limit_row_indices:
+        data = data.drop(index=[idx for idx in limit_row_indices if idx in data.index])
     column_c = data.iloc[:, 2]
     keep = column_c.notna() & column_c.astype(str).str.strip().ne("")
     data = data.loc[keep].copy()

@@ -1,4 +1,4 @@
-# Auto Chart - test new UI (v3.0.0)
+# Auto Chart - test new UI (v3.0.1)
 
 Cross-platform desktop application (**Windows** and **macOS**) featuring a **JMP-style Multi-Window Workspace** for cosmetic measurement analysis, unit-to-vendor mapping, 2-part Build Matrix bridging, interactive Data Table & Stack transformations, Tabulate summary tables, Drag & Drop Graph Builder, Top Sub vs FATP fleet comparison, BC/TC 2D & 3D Scan Flatness Heatmap visualization, and WYSIWYG Excel / PDF / PPTX report exports.
 

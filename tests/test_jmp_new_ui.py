@@ -1277,3 +1277,44 @@ def test_v30_unified_mapping_ui_scroll_and_unclipped_combos(qapp):
     ):
         assert flt.minimumHeight() >= 26
     topsub.close()
+
+
+def test_v301_pe_format_limit_rows_preserved_in_data_table(qapp, tmp_path):
+    from insight_raw_reader import read_insight_raw_sheet
+    from jmp_graph_builder import JMPGraphBuilderWindow
+    from jmp_launcher import JMPLauncherWindow
+
+    wb_path = tmp_path / "pe_limits.xlsx"
+    rows = [
+        ["Config", "SN", "Date", "Fixture", "Limit", "30AB", "30AC"],
+        [None, None, None, None, "USL(mm)", 0.380, 0.380],
+        [None, None, None, None, "LSL(mm)", 0.180, 0.180],
+        ["CFG1", "SN001", "20260907", "A", None, 0.250, 0.240],
+        ["CFG1", "SN002", "20260907", "A", None, 0.270, 0.260],
+    ]
+    with pd.ExcelWriter(wb_path, engine="openpyxl") as writer:
+        pd.DataFrame(rows).to_excel(writer, sheet_name="Sheet1", header=False, index=False)
+
+    cleaned, limits = read_insight_raw_sheet(str(wb_path), "Sheet1", header_row=1, return_limits=True)
+    assert len(cleaned) == 2
+    assert "30AB" in limits and limits["30AB"]["USL"] == 0.38 and limits["30AB"]["LSL"] == 0.18
+    assert "30AC" in limits and limits["30AC"]["USL"] == 0.38 and limits["30AC"]["LSL"] == 0.18
+    assert pd.api.types.is_numeric_dtype(cleaned["30AB"])
+
+    launcher = JMPLauncherWindow(language="en")
+    launcher._set_measurements(wb_path, cleaned, "Sheet1", limits=limits)
+    model = launcher.build_jmp_model()
+    assert "30AB" in model.specs_by_col
+    assert model.specs_by_col["30AB"]["USL"] == 0.38
+    assert model.specs_by_col["30AB"]["LSL"] == 0.18
+    launcher.close()
+
+    gb = JMPGraphBuilderWindow(model)
+    gb.resize(1100, 720)
+    gb.show()
+    gb._on_zone_dropped("X", "Config", "")
+    gb._on_zone_dropped("Y", "30AB", "")
+    qapp.processEvents()
+    assert not hasattr(gb, "canvas_scroll")
+    assert gb.canvas.width() <= gb.width()
+    gb.close()

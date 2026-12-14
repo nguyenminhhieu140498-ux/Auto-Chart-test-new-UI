@@ -3,6 +3,12 @@
 All notable changes to **Auto Chart - test new UI** are documented here.
 Each update increments `APP_VERSION` in `version.py` and tags the release (`vX.Y.Z`).
 
+## v3.0.1 — 2026-12-14
+### Embedded Spec Extraction Fix & Full-Frame Crisp Graph Builder Canvas
+- **Restored Embedded Spec Limits on Data Table Open:** Fixed `insight_raw_reader.py` to detect PE-Format (`USL(mm)` / `LSL(mm)` / `Nominal` / `Target` in any column, including `Limit` col) and Insight Raw limit rows, strip them cleanly before data typing, and preserve all `specs_by_col` into Data Table & Graph Builder.
+- **Full-Frame Crisp Graph Builder Canvas:** Removed the `QScrollArea` wrapper around `FigureCanvasQTAgg` that caused chart clipping and macOS Retina horizontal scroll smearing; charts now always fit cleanly within the viewport with debounced `resizeEvent` recalculation, adaptive font scaling, and 300-DPI tight exports.
+- **Unified Scrollable Mapping & Clean Column Names:** Scrollable left mapping panel with non-clipping searchable dropdowns across JMP Launcher, Classic Mode, and TopSub vs FATP; no column source prefixes added after mapping; automatic numeric dtype preservation on Data Table open; Tabulate top column-name banner header row.
+
 ## v3.0.0 — 2026-12-12
 ### Legacy v2.5.0 Sync, 2-Part Build Matrix Parser, Column Prefixes & JMP Graph/Tabulate Polish
 - **Legacy v2.5.0 Sync:** Synchronized Classic Mode (`auto_charting_app.py`), TopSub vs FATP (`topsub_comparison_window.py`), and Flatness Heatmap (`flatness_heatmap.py`) with the v2.5.0 baseline and latest stability fixes.
